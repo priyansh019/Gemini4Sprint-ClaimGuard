@@ -1,0 +1,255 @@
+{
+  "icd10": [
+    {
+      "code": "A41.9",
+      "display": "Sepsis, unspecified organism",
+      "aliases": ["sepsis", "urosepsis", "septicemia", "severe sepsis", "septic shock"]
+    },
+    {
+      "code": "R65.20",
+      "display": "Severe sepsis without septic shock",
+      "aliases": ["severe sepsis without shock", "sirs with organ dysfunction"]
+    },
+    {
+      "code": "J96.00",
+      "display": "Acute respiratory failure, unspecified whether with hypoxia or hypercapnia",
+      "aliases": ["acute respiratory failure", "hypoxic respiratory failure", "respiratory distress", "hypoxemia"]
+    },
+    {
+      "code": "N39.0",
+      "display": "Urinary tract infection, site not specified",
+      "aliases": ["uti", "urinary tract infection", "pyelonephritis"]
+    },
+    {
+      "code": "A97.1",
+      "display": "Dengue with warning signs",
+      "aliases": ["dengue with warning signs", "dengue fever", "dengue", "ns1 positive dengue"]
+    },
+    {
+      "code": "A97.0",
+      "display": "Dengue without warning signs",
+      "aliases": ["uncomplicated dengue", "classical dengue"]
+    },
+    {
+      "code": "A09",
+      "display": "Infectious gastroenteritis and colitis, unspecified",
+      "aliases": ["acute gastroenteritis", "gastroenteritis", "age", "infectious diarrhea"]
+    },
+    {
+      "code": "E86.0",
+      "display": "Dehydration",
+      "aliases": ["dehydration", "moderate dehydration", "severe dehydration", "volume depletion"]
+    },
+    {
+      "code": "D69.6",
+      "display": "Thrombocytopenia, unspecified",
+      "aliases": ["thrombocytopenia", "low platelet count", "low platelets"]
+    },
+    {
+      "code": "M17.11",
+      "display": "Unilateral primary osteoarthritis, right knee",
+      "aliases": ["right knee osteoarthritis", "osteoarthritis knee", "oa knee", "primary osteoarthritis knee", "severe oa right knee"]
+    },
+    {
+      "code": "M17.0",
+      "display": "Bilateral primary osteoarthritis of knee",
+      "aliases": ["bilateral knee osteoarthritis", "bilateral oa knee"]
+    },
+    {
+      "code": "S72.001A",
+      "display": "Fracture of unspecified part of neck of right femur, initial encounter",
+      "aliases": ["neck of femur fracture", "hip fracture", "femur fracture"]
+    },
+    {
+      "code": "J18.9",
+      "display": "Pneumonia, unspecified organism",
+      "aliases": ["pneumonia", "community acquired pneumonia", "cap", "lower respiratory tract infection"]
+    },
+    {
+      "code": "I21.9",
+      "display": "Acute myocardial infarction, unspecified",
+      "aliases": ["acute myocardial infarction", "ami", "stemi", "nstemi", "acs"]
+    },
+    {
+      "code": "K35.80",
+      "display": "Unspecified acute appendicitis",
+      "aliases": ["acute appendicitis", "appendicitis"]
+    },
+    {
+      "code": "E11.9",
+      "display": "Type 2 diabetes mellitus without complications",
+      "aliases": ["type 2 diabetes", "t2dm", "diabetes mellitus"]
+    },
+    {
+      "code": "I10",
+      "display": "Essential (primary) hypertension",
+      "aliases": ["hypertension", "htn", "essential hypertension"]
+    },
+    {
+      "code": "R50.9",
+      "display": "Fever, unspecified",
+      "aliases": ["fever", "pyrexia", "high grade fever", "febrile illness"]
+    },
+    {
+      "code": "A01.00",
+      "display": "Typhoid fever, unspecified",
+      "aliases": ["typhoid", "enteric fever"]
+    },
+    {
+      "code": "B54",
+      "display": "Unspecified malaria",
+      "aliases": ["malaria", "vivax malaria", "falciparum malaria"]
+    },
+    {
+      "code": "N17.9",
+      "display": "Acute kidney failure, unspecified",
+      "aliases": ["aki", "acute kidney injury", "acute renal failure"]
+    }
+  ],
+  "procedures": [
+    {
+      "code": "PKG-ICU-001",
+      "display": "ICU Intensive Care Stay (Per Day)",
+      "aliases": ["icu", "intensive care", "icu bed", "icu charges", "icu stay", "critical care"]
+    },
+    {
+      "code": "PKG-WARD-001",
+      "display": "General / Semi-Private Ward Bed Charges (Per Day)",
+      "aliases": ["ward", "semi-private", "general ward", "twin sharing", "room rent", "ward bed"]
+    },
+    {
+      "code": "PKG-SUITE-001",
+      "display": "Deluxe Single AC Room Charges (Per Day)",
+      "aliases": ["deluxe room", "single ac room", "suite room", "deluxe single"]
+    },
+    {
+      "code": "PKG-ABX-MERO",
+      "display": "IV Restricted Carbapenem Therapy (Meropenem)",
+      "aliases": ["meropenem", "inj meropenem", "carbapenem"]
+    },
+    {
+      "code": "PKG-ABX-PIPTAZ",
+      "display": "IV Broad-Spectrum Beta-Lactamase Therapy (Piperacillin-Tazobactam)",
+      "aliases": ["piperacillin", "tazobactam", "piptaz", "inj piptaz"]
+    },
+    {
+      "code": "PKG-ABX-COLISTIN",
+      "display": "IV Polymyxin Rescue Therapy (Colistin)",
+      "aliases": ["colistin", "polymyxin"]
+    },
+    {
+      "code": "PKG-LAB-CULTURE",
+      "display": "Blood / Urine Culture & Sensitivity Panel",
+      "aliases": ["blood culture", "urine culture", "culture sensitivity", "culture & sensitivity"]
+    },
+    {
+      "code": "PKG-LAB-NS1",
+      "display": "Dengue NS1 Antigen & IgM Panel",
+      "aliases": ["ns1", "dengue ns1", "ns1 antigen", "dengue serology"]
+    },
+    {
+      "code": "PKG-LAB-CBC",
+      "display": "Complete Blood Count, Platelet & Electrolytes Panel",
+      "aliases": ["cbc", "platelet", "hematology", "blood panel", "biochemistry", "lft", "kft", "crp", "procalcitonin"]
+    },
+    {
+      "code": "PKG-IV-FLUIDS",
+      "display": "IV Crystalloid Resuscitation & Antipyretic Supportive Care",
+      "aliases": ["iv fluids", "ringer lactate", "normal saline", "paracetamol", "supportive care", "nebulization"]
+    },
+    {
+      "code": "PKG-ORTHO-TKR",
+      "display": "Total Knee Replacement (TKR) Orthopedic Surgical Package",
+      "aliases": ["total knee replacement", "tkr", "arthroplasty", "orthopedic surgery", "surgeon fee", "ot charges", "anesthesia"]
+    },
+    {
+      "code": "PKG-ORTHO-IMPLANT",
+      "display": "Orthopedic Prosthesis / Titanium Implant",
+      "aliases": ["implant", "prosthesis", "knee implant", "titanium"]
+    },
+    {
+      "code": "PKG-CONS-SPEC",
+      "display": "Specialist / Intensivist Consultation Charges",
+      "aliases": ["consultation", "intensivist", "physician visit", "doctor fee", "specialist"]
+    },
+    {
+      "code": "PKG-NONPAY-CONS",
+      "display": "Disposable Consumables / Admission Kit / Non-Payable Sundries",
+      "aliases": ["gloves", "admission kit", "sanitization", "diaper", "thermometer", "tissue", "registration fee", "bio-waste", "bmw"]
+    }
+  ],
+  "nhcx_supporting_info": {
+    "structured_reference_codes": {
+      "DIA": "Diagnosis / Clinical Assessment Reference",
+      "HDS": "Hospital Discharge Summary Reference",
+      "CD": "Clinical Documentation / Bedside Case Sheet",
+      "INF": "Additional Clinical Justification / Addendum Information",
+      "INV": "Investigation / Laboratory Summary Reference"
+    },
+    "attachment_codes": {
+      "POI": "Proof of Identity (Synthetic Beneficiary ID)",
+      "POA": "Proof of Address / Policy Coverage Card",
+      "DOB": "Date of Birth Proof",
+      "DEF": "Diagnostic / Lab Report Attachment",
+      "FIR": "First Information / Medico-Legal / Emergency Note",
+      "ATT": "Itemized Hospital Bill / Invoice Attachment",
+      "MB": "Medical Benefit / Pre-Auth Supporting Attachment"
+    },
+    "slot_to_attachment_code": {
+      "admission_note": "CD",
+      "vitals_chart": "CD",
+      "lab_report": "DEF",
+      "discharge_summary": "HDS",
+      "itemized_bill": "ATT",
+      "policy_card": "POA",
+      "doctor_addendum": "INF"
+    },
+    "slot_to_attachment_only_code": {
+      "admission_note": "MB",
+      "vitals_chart": "MB",
+      "lab_report": "DEF",
+      "discharge_summary": "DEF",
+      "itemized_bill": "ATT",
+      "policy_card": "POA",
+      "doctor_addendum": "MB"
+    }
+  },
+  "valid_claim_use": ["preauthorization", "claim", "predetermination"],
+  "claim_use_aliases": {
+    "pre-auth": "preauthorization",
+    "preauth": "preauthorization",
+    "pre_auth": "preauthorization",
+    "pre-det": "predetermination",
+    "predet": "predetermination",
+    "final": "claim",
+    "final_claim": "claim"
+  },
+  "restricted_antibiotics": [
+    "meropenem",
+    "imipenem",
+    "ertapenem",
+    "colistin",
+    "polymyxin",
+    "tigecycline",
+    "linezolid",
+    "vancomycin",
+    "teicoplanin",
+    "piperacillin-tazobactam",
+    "piperacillin",
+    "cefoperazone-sulbactam"
+  ],
+  "non_payable_keywords": [
+    "gloves",
+    "admission kit",
+    "registration fee",
+    "sanitization",
+    "diaper",
+    "thermometer",
+    "tissue",
+    "cotton",
+    "bio-medical waste",
+    "bmw charges",
+    "file charges",
+    "visitor pass"
+  ]
+}

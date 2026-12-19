@@ -1,0 +1,14 @@
+.venv/
+venv/
+.git/
+.env
+.env.*
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+scripts/
+infra/
+*.log
+*sa-key*.json
+*credentials*.json

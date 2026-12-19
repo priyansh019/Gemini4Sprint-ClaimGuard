@@ -1,0 +1,23 @@
+# Python / Virtualenv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*sa-key*.json
+*service-account*.json
+*credentials*.json
+
+# Local scratch / IDE / OS
+.DS_Store
+Thumbs.db
+tmp/
+*.log

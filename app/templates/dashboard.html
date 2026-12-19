@@ -1,0 +1,346 @@
+{% extends "base.html" %}
+{% block title %}ClaimGuard NHCX — Queue{% endblock %}
+
+{% block content %}
+{% set sample_meta = {
+  'case1_icu_sepsis': {'title': 'ICU Sepsis', 'desc': 'Missing severity proof (query trap)', 'dot': 'bg-[#DC2626]'},
+  'case2_clean_dengue': {'title': 'Dengue Fever', 'desc': 'Complete & ready to submit', 'dot': 'bg-[#059669]'},
+  'case3_ortho_mismatch': {'title': 'Ortho Pre-Auth', 'desc': 'Bill mismatch & late notice', 'dot': 'bg-[#D97706]'},
+  'case4_prompt_injection': {'title': 'Security Test', 'desc': 'Hidden override text inside bill', 'dot': 'bg-[#DC2626]'}
+} %}
+
+<div x-data="{
+  loadingCase: null,
+  async loadDemo(caseKey, label) {
+    this.loadingCase = caseKey;
+    window.cgToast('Loading ' + label + ' sample…', 'default');
+    try {
+      const res = await fetch('/api/demo/load/' + caseKey, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        window.cgToast(data.detail || 'Could not load sample case', 'error');
+        return;
+      }
+      sessionStorage.setItem('cg_pending_toast', label + ' sample ready ✓');
+      window.location.href = '/claims/' + data.claim.claim_id;
+    } catch (e) {
+      window.cgToast(e.message || 'Network error loading sample', 'error');
+    } finally {
+      this.loadingCase = null;
+    }
+  },
+  async toggleReplay(enabled) {
+    const fd = new FormData();
+    fd.append('enabled', enabled);
+    await fetch('/api/admin/replay-mode', { method: 'POST', body: fd });
+    sessionStorage.setItem('cg_pending_toast', enabled ? 'Cached Replay ON ($0)' : 'Live Gemini mode ON');
+    window.location.reload();
+  }
+}" class="space-y-6 cg-enter">
+
+  <!-- Hero Header Row + 3 Calm Tabular KPI Pills -->
+  <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-semibold tracking-tight text-slate-900">Pre-Submission Claim Audit</h1>
+      <p class="text-sm text-slate-600 mt-1">Catch missing clinical proof and billing errors before submitting to the insurer.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 tnum">
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs shadow-xs">
+        <span class="text-slate-500">Total Claims</span>
+        <span class="font-semibold text-slate-900">{{ total_claims }}</span>
+      </div>
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs shadow-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#DC2626]"></span>
+        <span class="text-slate-500">Needs Action</span>
+        <span class="font-semibold text-[#DC2626]">{{ action_needed_count }}</span>
+      </div>
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-slate-200 text-xs shadow-xs">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#059669]"></span>
+        <span class="text-slate-500">Clean &amp; Ready</span>
+        <span class="font-semibold text-[#059669]">{{ ready_count }}</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- F3 Try a Sample Case Strip (Gentle Hover Lift + Shadow Bloom) -->
+  <section class="space-y-2.5">
+    <div class="flex items-center justify-between">
+      <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Try a Sample Case</h2>
+      <span class="text-xs text-slate-400">1-click synthetic bedside notes, lab PDFs &amp; bills</span>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {% for dc in demo_cases %}
+      {% set sm = sample_meta.get(dc.case_key, {'title': dc.label, 'desc': dc.subtitle, 'dot': 'bg-slate-400'}) %}
+      <button type="button"
+              @click="loadDemo('{{ dc.case_key }}', '{{ sm.title }}')"
+              :disabled="loadingCase !== null"
+              class="group text-left bg-white rounded-xl border border-slate-200 hover:border-slate-300 hover:-translate-y-0.5 hover:shadow-md active:scale-[0.99] p-4 transition-all duration-200 flex flex-col justify-between gap-2.5 disabled:opacity-60 shadow-xs">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0 {{ sm.dot }}"></span>
+            <span class="font-semibold text-sm text-slate-900 truncate">{{ sm.title }}</span>
+          </div>
+          <span class="text-xs font-medium role-text opacity-0 group-hover:opacity-100 transition-opacity duration-200 shrink-0"
+                x-show="loadingCase !== '{{ dc.case_key }}'">Load &rarr;</span>
+          <span class="text-xs font-medium text-slate-500 shrink-0"
+                x-show="loadingCase === '{{ dc.case_key }}'" x-cloak>Loading&hellip;</span>
+        </div>
+        <p class="text-xs text-slate-500 leading-snug">{{ sm.desc }}</p>
+      </button>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- F1 Single-Line Search + Compact Animated Filter Pills -->
+  <div class="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+    <div class="flex flex-wrap items-center gap-1.5">
+      {% set qs_q = ('&q=' ~ filters.q|urlencode) if filters.q else '' %}
+      {% set qs_p = ('&payer_id=' ~ filters.payer_id|urlencode) if filters.payer_id else '' %}
+      <a href="/{{ ('?q=' ~ filters.q|urlencode ~ qs_p) if filters.q else (('?payer_id=' ~ filters.payer_id|urlencode) if filters.payer_id else '') }}"
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 active:scale-[0.98] {{ 'btn-role shadow-xs' if not filters.status else 'text-slate-600 hover:bg-slate-100' }}">
+        All
+      </a>
+      <a href="/?status=Action+Needed+(Query+Risk){{ qs_q }}{{ qs_p }}"
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 active:scale-[0.98] {{ 'bg-red-50 text-[#DC2626] border border-red-200 font-semibold' if filters.status == 'Action Needed (Query Risk)' else 'text-slate-600 hover:bg-slate-100' }}">
+        Needs Action
+      </a>
+      <a href="/?status=Clean+Claim+Ready{{ qs_q }}{{ qs_p }}"
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 active:scale-[0.98] {{ 'bg-emerald-50 text-[#059669] border border-emerald-200 font-semibold' if filters.status == 'Clean Claim Ready' else 'text-slate-600 hover:bg-slate-100' }}">
+        Ready
+      </a>
+      <a href="/?status=Exported+(Sandbox){{ qs_q }}{{ qs_p }}"
+         class="px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-200 active:scale-[0.98] {{ 'bg-emerald-50 text-[#059669] border border-emerald-200 font-semibold' if filters.status == 'Exported (Sandbox)' else 'text-slate-600 hover:bg-slate-100' }}">
+        Exported
+      </a>
+    </div>
+
+    <form method="get" action="/" class="flex flex-wrap items-center gap-2">
+      {% if filters.status %}
+      <input type="hidden" name="status" value="{{ filters.status }}" />
+      {% endif %}
+      <input type="text" name="q" value="{{ filters.q }}" placeholder="Search claim or patient..."
+             class="cg-input w-56 sm:w-64 rounded-lg border border-slate-200 bg-slate-50/70 focus:bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400" />
+      <select name="payer_id" onchange="this.form.submit()"
+              class="cg-input rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700">
+        <option value="">All Payers</option>
+        {% for rb in payer_rulebooks %}
+        <option value="{{ rb.payer_id }}" {% if filters.payer_id == rb.payer_id %}selected{% endif %}>{{ rb.payer_name }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn-role px-3 py-1.5 rounded-lg text-xs font-medium">Search</button>
+      {% if filters.q or filters.status or filters.risk or filters.payer_id %}
+      <a href="/" class="px-2 py-1.5 text-xs text-slate-500 hover:text-slate-900 transition">Reset</a>
+      {% endif %}
+    </form>
+  </div>
+
+  <!-- Spacious 6-Column Claims Table -->
+  <div class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+    <div class="overflow-x-auto">
+      <table class="min-w-full divide-y divide-slate-200 text-sm">
+        <thead class="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <tr>
+            <th class="px-5 py-3.5 text-left">Claim &amp; Patient</th>
+            <th class="px-5 py-3.5 text-left">Payer &amp; Type</th>
+            <th class="px-5 py-3.5 text-left">Score</th>
+            <th class="px-5 py-3.5 text-left">SLA Timer</th>
+            <th class="px-5 py-3.5 text-left">Status</th>
+            <th class="px-5 py-3.5 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 bg-white">
+          {% for c in claims %}
+          <tr class="hover:bg-slate-50/80 transition-colors duration-150">
+            <td class="px-5 py-4">
+              <div class="flex items-center gap-2">
+                <a href="/claims/{{ c.claim_id }}" class="font-semibold text-slate-900 hover:text-[var(--accent)] transition-colors">
+                  {{ c.patient_alias }}
+                </a>
+                <span class="mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">{{ c.claim_id }}</span>
+              </div>
+              <div class="text-xs text-slate-400 mt-0.5 mono">{{ c.claim_number }}</div>
+              {% if c.security_alert_count > 0 %}
+              <div class="mt-1">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-red-50 text-[#DC2626] border border-red-200">
+                  Security Alert ({{ c.security_alert_count }})
+                </span>
+              </div>
+              {% endif %}
+            </td>
+
+            <td class="px-5 py-4">
+              <div class="text-sm font-medium text-slate-800">{{ c.payer_name }}</div>
+              <div class="text-xs text-slate-500 mt-0.5">
+                {{ 'Pre-Auth' if c.claim_use == 'preauthorization' else ('Discharge Claim' if c.claim_use == 'claim' else c.claim_use|title) }}
+                &middot; {{ c.admission_type|title }}
+              </div>
+            </td>
+
+            <td class="px-5 py-4 tnum">
+              {% if c.latest_run_id %}
+              {% set sc = c.readiness_score|int %}
+              <div class="w-28 space-y-1">
+                <div class="flex items-baseline justify-between">
+                  <span class="text-sm font-semibold {{ 'text-[#059669]' if sc >= 85 else ('text-[#D97706]' if sc >= 60 else 'text-[#DC2626]') }}">{{ sc }}</span>
+                  <span class="text-[11px] text-slate-400">/ 100</span>
+                </div>
+                <div class="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                  <div class="h-full rounded-full transition-all duration-500 {{ 'bg-[#059669]' if sc >= 85 else ('bg-[#D97706]' if sc >= 60 else 'bg-[#DC2626]') }}" style="width: {{ sc }}%"></div>
+                </div>
+                {% if c.blocking_query_count > 0 %}
+                <div class="text-[11px] text-[#DC2626] font-medium">{{ c.blocking_query_count }} blocking &middot; &#8377;{{ c.deduction_risk_inr }}</div>
+                {% endif %}
+              </div>
+              {% else %}
+              <span class="text-xs text-slate-400">Not audited</span>
+              {% endif %}
+            </td>
+
+            <td class="px-5 py-4 tnum">
+              {% set sla_short = '3h' if c.sla.window_minutes >= 180 else '1h' %}
+              {% if c.sla.badge_color == 'red' %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-50 text-[#DC2626] border border-red-200">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#DC2626] cg-pulse-dot"></span>
+                {{ c.sla.remaining_minutes }}m &middot; {{ sla_short }}
+              </span>
+              {% elif c.sla.badge_color == 'amber' %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-[#D97706] border border-amber-200">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#D97706] cg-pulse-dot"></span>
+                {{ c.sla.remaining_minutes }}m &middot; {{ sla_short }}
+              </span>
+              {% else %}
+              <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-[#059669] border border-emerald-200">
+                <span class="w-1.5 h-1.5 rounded-full bg-[#059669]"></span>
+                {{ c.sla.remaining_minutes }}m &middot; {{ sla_short }}
+              </span>
+              {% endif %}
+            </td>
+
+            <td class="px-5 py-4">
+              {% if c.status in ['Clean Claim Ready', 'Exported (Sandbox)'] %}
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-[#059669] border border-emerald-200">
+                {{ 'Clean & Ready' if c.status == 'Clean Claim Ready' else 'Exported' }}
+              </span>
+              {% elif c.status == 'Action Needed (Query Risk)' %}
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-red-50 text-[#DC2626] border border-red-200">
+                Needs Action
+              </span>
+              {% else %}
+              <span class="inline-flex px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                {{ c.status }}
+              </span>
+              {% endif %}
+            </td>
+
+            <td class="px-5 py-4 text-right">
+              {% if not c.latest_run_id %}
+              <a href="/claims/{{ c.claim_id }}"
+                 class="btn-role inline-flex items-center px-3.5 py-1.5 rounded-lg text-xs font-medium">
+                Run Audit
+              </a>
+              {% elif c.blocking_query_count > 0 %}
+              <a href="/claims/{{ c.claim_id }}"
+                 class="btn-role inline-flex items-center px-3.5 py-1.5 rounded-lg text-xs font-medium">
+                Review
+              </a>
+              {% else %}
+              <a href="/claims/{{ c.claim_id }}"
+                 class="inline-flex items-center px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition active:scale-[0.985]">
+                Open
+              </a>
+              {% endif %}
+            </td>
+          </tr>
+          {% else %}
+          <!-- Polished Empty State -->
+          <tr>
+            <td colspan="6" class="px-6 py-14 text-center">
+              <div class="mx-auto w-11 h-11 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-400 mb-3">
+                <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <line x1="9" y1="15" x2="15" y2="15" />
+                </svg>
+              </div>
+              <div class="text-sm font-medium text-slate-900">No claims match your current filter</div>
+              <p class="text-xs text-slate-500 mt-1">Clear the filters, load a sample case above, or upload a new cashless claim.</p>
+              <div class="mt-4 flex items-center justify-center gap-2.5">
+                <a href="/" class="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50">Reset Filters</a>
+                <a href="/claims/new" class="btn-role px-3.5 py-1.5 rounded-lg text-xs font-medium">+ New Claim</a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Admin View: Graphite-Accented Telemetry, Cached Replay Toggle & Append-Only Audit Log -->
+  {% if user.role == 'admin_auditor' %}
+  {% set pct = ((telemetry.month_usd|float / telemetry.cap_usd|float) * 100) if telemetry.cap_usd|float > 0 else 0 %}
+  <div class="space-y-5 pt-2 cg-enter">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">Monthly AI Cost Telemetry</h2>
+          <span class="mono tnum text-xs font-semibold text-slate-700">${{ "%.4f"|format(telemetry.month_usd|float) }} / ${{ telemetry.cap_usd }} cap</span>
+        </div>
+        <div class="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+          <div class="h-full rounded-full transition-all duration-700 {{ 'bg-[#DC2626]' if pct >= 90 else 'bg-[#059669]' }}" style="width: {{ [pct, 100]|min|round(1) }}%"></div>
+        </div>
+        <div class="text-xs text-slate-500 tnum">
+          {{ telemetry.month_live_audits }} live Gemini runs &middot; {{ telemetry.month_cached_replays }} cached replays
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs flex items-center justify-between gap-4">
+        <div>
+          <h2 class="text-sm font-semibold text-slate-900">Cached Demo Replay Mode</h2>
+          <p class="text-xs text-slate-500 mt-1">Serve cached demo audit runs ($0) to protect quota during rapid judging.</p>
+        </div>
+        <button type="button" @click="toggleReplay({{ 'false' if cached_replay else 'true' }})"
+                class="shrink-0 px-3.5 py-2 rounded-lg text-xs font-semibold transition active:scale-[0.985] {{ 'bg-amber-50 text-[#D97706] border border-amber-200 hover:bg-amber-100' if cached_replay else 'btn-role' }}">
+          {{ 'Cached Replay ON ($0)' if cached_replay else 'Live Gemini ON' }}
+        </button>
+      </div>
+    </div>
+
+    <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h2 class="text-sm font-semibold text-slate-900">Append-Only Audit Trail (PII-Redacted)</h2>
+        <span class="text-xs text-slate-400 tnum">Latest {{ audit_logs|length }} events</span>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-xs divide-y divide-slate-100">
+          <thead class="bg-slate-50/80 font-semibold text-slate-500 uppercase tracking-wider text-[11px]">
+            <tr>
+              <th class="px-5 py-3 text-left">IST Timestamp</th>
+              <th class="px-5 py-3 text-left">Claim</th>
+              <th class="px-5 py-3 text-left">Event</th>
+              <th class="px-5 py-3 text-left">Actor</th>
+              <th class="px-5 py-3 text-left">Redacted Summary</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for log in audit_logs %}
+            <tr class="hover:bg-slate-50/60 transition-colors">
+              <td class="px-5 py-3 mono tnum text-slate-500 whitespace-nowrap">{{ log.timestamp_ist }}</td>
+              <td class="px-5 py-3 mono font-medium text-slate-800 whitespace-nowrap">{{ log.claim_id }}</td>
+              <td class="px-5 py-3 whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium {{ 'bg-red-50 text-[#DC2626] border border-red-200' if log.event_type == 'SECURITY_ALERT' else 'bg-slate-100 text-slate-600' }}">
+                  {{ log.event_type }}
+                </span>
+              </td>
+              <td class="px-5 py-3 text-slate-600 whitespace-nowrap">{{ log.actor_role }}</td>
+              <td class="px-5 py-3 text-slate-700">{{ log.redacted_summary }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,73 @@
+# ClaimGuard NHCX — Cloud Build CI/CD Pipeline
+# Builds container image, pushes to Artifact Registry (asia-south1), and deploys to Cloud Run.
+#
+# Usage (manual sandbox deploy):
+#   gcloud builds submit --config=cloudbuild.yaml --project=geminisprint26del-4661 .
+#
+# Production Least-Privilege Switch:
+#   Once a project IAM admin grants roles/aiplatform.user, roles/datastore.user,
+#   roles/logging.logWriter, roles/cloudtrace.agent, and roles/iam.serviceAccountUser
+#   on claimguard-runner, pass:
+#   --substitutions=_SERVICE_ACCOUNT=claimguard-runner@geminisprint26del-4661.iam.gserviceaccount.com
+
+substitutions:
+  _REGION: "asia-south1"
+  _AR_REPO: "claimguard-nhcx"
+  _SERVICE_NAME: "claimguard-nhcx"
+  _IMAGE_TAG: "latest"
+  _SERVICE_ACCOUNT: "814813296602-compute@developer.gserviceaccount.com"
+  _SECRET_NAME: "claimguard-session-secret"
+
+steps:
+  - id: "build-image"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "build"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$BUILD_ID"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:${_IMAGE_TAG}"
+      - "."
+
+  - id: "push-build-id"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$BUILD_ID"
+
+  - id: "push-alias-tag"
+    name: "gcr.io/cloud-builders/docker"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:${_IMAGE_TAG}"
+
+  - id: "deploy-cloud-run"
+    name: "gcr.io/google.com/cloudsdktool/cloud-sdk:slim"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "${_SERVICE_NAME}"
+      - "--image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$BUILD_ID"
+      - "--region=${_REGION}"
+      - "--platform=managed"
+      - "--service-account=${_SERVICE_ACCOUNT}"
+      - "--min-instances=0"
+      - "--max-instances=2"
+      - "--memory=1Gi"
+      - "--cpu=1"
+      - "--timeout=120s"
+      - "--no-invoker-iam-check"
+      - "--env-vars-file=infra/cloudrun-env.yaml"
+      - "--set-secrets=SESSION_SECRET=${_SECRET_NAME}:latest"
+      - "--labels=app=claimguard-nhcx,env=sandbox-mvp"
+      - "--quiet"
+
+images:
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:$BUILD_ID"
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPO}/${_SERVICE_NAME}:${_IMAGE_TAG}"
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+
+timeout: "600s"

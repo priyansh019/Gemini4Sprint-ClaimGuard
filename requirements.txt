@@ -1,0 +1,13 @@
+fastapi>=0.115.0,<1.0
+uvicorn[standard]>=0.32.0,<1.0
+jinja2>=3.1.4,<4.0
+python-multipart>=0.0.12,<1.0
+itsdangerous>=2.2.0,<3.0
+pydantic>=2.10.0,<3.0
+pydantic-settings>=2.6.0,<3.0
+python-dotenv>=1.0.1,<2.0
+google-genai>=3.8.0,<4.0
+google-cloud-firestore>=2.19.0,<3.0
+google-cloud-storage>=2.18.0,<3.0
+pillow>=10.4.0,<14.0
+reportlab>=4.2.0,<5.0

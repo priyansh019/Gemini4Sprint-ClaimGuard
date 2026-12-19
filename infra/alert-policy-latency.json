@@ -1,0 +1,29 @@
+{
+  "displayName": "[Cloud Run] ClaimGuard NHCX - High P95 Request Latency (>45s)",
+  "documentation": {
+    "content": "## ClaimGuard NHCX — High P95 Request Latency (>45s)\n\n### Threshold Calibration\nNormal 3-agent multimodal Gemini 3.8 Flash audits complete in ~25–30s (Cloud Run timeout is 120s). Sustained P95 latency >45,000ms indicates Vertex AI throttling, oversized uploads, or Firestore latency.\n\n### Triage Steps\n1. Check stage-by-stage latencies in the UI **Reasoning Trace -> Step-by-Step Decision Log**.\n2. Inspect Cloud Run revision logs for slow Gemini/Firestore calls.\n3. Verify `GEMINI_MODEL_PRIMARY` (`gemini-3.8-flash@global`) availability and `MEDIA_RESOLUTION` settings.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "enabled": true,
+  "conditions": [
+    {
+      "displayName": "P95 request latency > 45000ms on claimguard-nhcx (asia-south1)",
+      "conditionPrometheusQueryLanguage": {
+        "query": "histogram_quantile(0.95, sum(rate(run_googleapis_com:request_latencies_bucket{monitored_resource=\"cloud_run_revision\", service_name=\"claimguard-nhcx\", location=\"asia-south1\"}[5m])) by (le, service_name, location)) > 45000",
+        "duration": "300s",
+        "evaluationInterval": "60s"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "userLabels": {
+    "app": "claimguard-nhcx",
+    "service": "claimguard-nhcx",
+    "severity": "warning",
+    "tier": "latency",
+    "created-with-google-skill": "cloud-monitoring-alert-configuration"
+  }
+}

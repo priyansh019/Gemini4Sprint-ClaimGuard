@@ -1,0 +1,1288 @@
+{% extends "base.html" %}
+{% block title %}{{ claim.claim_id }} — Audit Workbench — ClaimGuard NHCX{% endblock %}
+
+{% block content %}
+{% set slot_labels = {
+  'admission_note': 'Admission Note',
+  'vitals_chart': 'Vitals Chart',
+  'lab_report': 'Lab / Imaging Report',
+  'discharge_summary': 'Discharge Summary',
+  'itemized_bill': 'Itemized Bill',
+  'policy_card': 'Policy Card'
+} %}
+
+{% set blocking_verdicts = [] %}
+{% set warning_verdicts = [] %}
+{% set passed_verdicts = [] %}
+{% set actionable_verdicts = [] %}
+{% if latest_run %}
+  {% for v in latest_run.tpa_verdicts.verdicts %}
+    {% if v.verdict == 'PASS' %}
+      {% set _ = passed_verdicts.append(v) %}
+    {% elif v.severity == 'BLOCKING_QUERY' %}
+      {% set _ = blocking_verdicts.append(v) %}
+    {% else %}
+      {% set _ = warning_verdicts.append(v) %}
+    {% endif %}
+    {% if v.verdict != 'PASS' and v.clinician_checklist_field %}
+      {% set _ = actionable_verdicts.append(v) %}
+    {% endif %}
+  {% endfor %}
+{% endif %}
+
+{# 3-Step Progress Stepper State #}
+{% if not latest_run %}
+  {% set current_step = 1 if documents|length == 0 else 2 %}
+{% elif claim.blocking_query_count > 0 %}
+  {% set current_step = 2 %}
+{% else %}
+  {% set current_step = 3 %}
+{% endif %}
+
+<div x-data="{
+  hasRun: {{ 'true' if latest_run else 'false' }},
+  targetScore: {{ claim.readiness_score|int if latest_run else 0 }},
+  displayScore: 0,
+  ringCircumference: 226.195,
+  ringOffset: 226.195,
+  diffBefore: {{ latest_run.diff_summary.before_score|int if (latest_run and latest_run.diff_summary) else 0 }},
+  diffAfter: {{ latest_run.diff_summary.after_score|int if (latest_run and latest_run.diff_summary) else 0 }},
+  diffScore: {{ latest_run.diff_summary.before_score|int if (latest_run and latest_run.diff_summary) else 0 }},
+  slaSecondsLeft: {{ sla.remaining_minutes|int * 60 }},
+  traceOpen: false,
+  traceTab: 'extraction',
+  passedOpen: false,
+  auditing: false,
+  auditStep: 0,
+  _auditTimer: null,
+  _slaTimer: null,
+  signing: false,
+  exportModalOpen: false,
+  uploadOpen: false,
+  confirmName: '{{ user.actor_name }}',
+  confirmChecked: false,
+  errorMsg: '',
+  previewDoc: null,
+  formatSla() {
+    const mins = Math.floor(this.slaSecondsLeft / 60);
+    const secs = this.slaSecondsLeft % 60;
+    return mins + 'm ' + String(secs).padStart(2, '0') + 's';
+  },
+  initWorkbench() {
+    this._slaTimer = setInterval(() => {
+      if (this.slaSecondsLeft > 0) { this.slaSecondsLeft -= 1; }
+    }, 1000);
+
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (this.hasRun) {
+      const targetOffset = this.ringCircumference * (1 - this.targetScore / 100);
+      if (reduced) {
+        this.ringOffset = targetOffset;
+        this.displayScore = this.targetScore;
+        this.diffScore = this.diffAfter;
+      } else {
+        requestAnimationFrame(() => {
+          this.ringOffset = targetOffset;
+        });
+        const startTs = performance.now();
+        const dur = 700;
+        const step = (now) => {
+          const p = Math.min((now - startTs) / dur, 1);
+          const eased = 1 - Math.pow(1 - p, 3);
+          this.displayScore = Math.round(eased * this.targetScore);
+          if (this.diffAfter > this.diffBefore) {
+            this.diffScore = Math.round(this.diffBefore + eased * (this.diffAfter - this.diffBefore));
+          } else {
+            this.diffScore = this.diffAfter;
+          }
+          if (p < 1) { requestAnimationFrame(step); }
+        };
+        requestAnimationFrame(step);
+      }
+    }
+  },
+  openTrace(tab = 'extraction') {
+    this.traceTab = tab;
+    this.traceOpen = true;
+    this.$nextTick(() => {
+      if (window.hljs) {
+        document.querySelectorAll('.js-trace-code').forEach(el => {
+          if (!el.dataset.highlighted) { hljs.highlightElement(el); }
+        });
+      }
+    });
+  },
+  copyJsonFrom(elId, label) {
+    const el = document.getElementById(elId);
+    if (el) { window.cgCopy(el.textContent || '{}', label); }
+  },
+  async runAudit(forceLive = false) {
+    this.auditing = true;
+    this.auditStep = 0;
+    this.errorMsg = '';
+    this._auditTimer = setInterval(() => {
+      if (this.auditStep < 2) { this.auditStep += 1; }
+    }, 5500);
+    try {
+      const res = await fetch('/api/claims/{{ claim.claim_id }}/audit?force_live=' + forceLive, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) {
+        this.errorMsg = data.detail || 'Audit failed';
+        window.cgToast(this.errorMsg, 'error');
+        return;
+      }
+      sessionStorage.setItem('cg_pending_toast', 'Audit completed ✓');
+      window.location.reload();
+    } catch (e) {
+      this.errorMsg = e.message;
+      window.cgToast(e.message || 'Audit error', 'error');
+    } finally {
+      if (this._auditTimer) { clearInterval(this._auditTimer); this._auditTimer = null; }
+      this.auditing = false;
+    }
+  },
+  async uploadExtraDoc(evt) {
+    this.errorMsg = '';
+    const fd = new FormData(evt.target);
+    const res = await fetch('/api/claims/{{ claim.claim_id }}/documents', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) {
+      this.errorMsg = data.precheck?.errors?.join('; ') || data.detail || 'Pre-check rejected upload';
+      window.cgToast('Upload blocked by pre-check', 'error');
+      return;
+    }
+    sessionStorage.setItem('cg_pending_toast', 'Document verified & attached ✓');
+    window.location.reload();
+  },
+  async submitAddendum() {
+    this.signing = true;
+    this.errorMsg = '';
+    const items = [];
+    document.querySelectorAll('[data-rule-card]').forEach(card => {
+      const ruleId = card.getAttribute('data-rule-card');
+      const decision = card.querySelector('.js-decision')?.value || 'confirm';
+      const spo2 = card.querySelector('.js-spo2')?.value || '';
+      const sofa = card.querySelector('.js-sofa')?.value || '';
+      const abx = card.querySelector('.js-abx')?.value || '';
+      const timing = card.querySelector('.js-timing')?.value || '';
+      const note = card.querySelector('.js-note')?.value || '';
+      items.push({
+        rule_id: ruleId,
+        decision: decision,
+        clinician_note: note,
+        spo2_value: spo2,
+        sofa_or_gcs_value: sofa,
+        culture_or_empiric_rationale: abx,
+        timing_justification: timing
+      });
+    });
+    const payload = {
+      practitioner_name: document.getElementById('dd-prac-name')?.value || 'Dr. Kavita Deshmukh (Synthetic Duty Doctor)',
+      practitioner_id: document.getElementById('dd-prac-id')?.value || 'NMC-SYN-88412',
+      items: items
+    };
+    try {
+      const res = await fetch('/api/claims/{{ claim.claim_id }}/addendum', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        this.errorMsg = data.detail || 'Addendum sign-off failed';
+        window.cgToast(this.errorMsg, 'error');
+        return;
+      }
+      sessionStorage.setItem('cg_pending_toast', 'Addendum signed & re-audited ✓');
+      window.location.reload();
+    } catch (e) {
+      this.errorMsg = e.message;
+      window.cgToast(e.message || 'Sign-off error', 'error');
+    } finally {
+      this.signing = false;
+    }
+  },
+  async confirmExport() {
+    if (!this.confirmChecked) { return; }
+    const res = await fetch('/api/claims/{{ claim.claim_id }}/export-confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmed_by_name: this.confirmName, acknowledgement: true })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      this.errorMsg = data.detail || 'Export confirmation failed';
+      window.cgToast(this.errorMsg, 'error');
+      return;
+    }
+    sessionStorage.setItem('cg_pending_toast', 'Exported (Sandbox) confirmed ✓');
+    window.location.reload();
+  },
+  async toggleReplay(enabled) {
+    const fd = new FormData();
+    fd.append('enabled', enabled);
+    await fetch('/api/admin/replay-mode', { method: 'POST', body: fd });
+    sessionStorage.setItem('cg_pending_toast', enabled ? 'Cached Replay ON ($0)' : 'Live Gemini mode ON');
+    window.location.reload();
+  }
+}" x-init="initWorkbench()" @keydown.escape.window="traceOpen = false; previewDoc = null; exportModalOpen = false" class="space-y-6 cg-enter">
+
+  <!-- Slim Breadcrumb Header + Copy Claim ID + Live Ticking SLA Pill -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+    <div>
+      <div class="flex items-center gap-2 text-xs text-slate-500">
+        <a href="/" class="hover:text-slate-900 font-medium transition">&larr; Claims</a>
+        <span class="text-slate-300">/</span>
+        <button type="button" @click="window.cgCopy('{{ claim.claim_id }}', 'Claim ID')"
+                title="Copy Claim ID"
+                class="inline-flex items-center gap-1 mono font-medium text-slate-700 hover:text-[var(--accent)] transition">
+          <span>{{ claim.claim_id }}</span>
+          <svg class="w-3 h-3 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+          </svg>
+        </button>
+        <span class="hidden sm:inline text-slate-300">&middot;</span>
+        <span class="hidden sm:inline mono text-[11px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">HFR {{ claim.hospital_hfr_id }}</span>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5 mt-1.5">
+        <h1 class="text-2xl font-semibold tracking-tight text-slate-900">{{ claim.patient_alias }}</h1>
+        {% if claim.status in ['Clean Claim Ready', 'Exported (Sandbox)'] %}
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-[#059669] border border-emerald-200">{{ claim.status }}</span>
+        {% elif claim.status == 'Action Needed (Query Risk)' %}
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-[#DC2626] border border-red-200">{{ claim.status }}</span>
+        {% else %}
+        <span class="px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600 border border-slate-200">{{ claim.status }}</span>
+        {% endif %}
+      </div>
+      <p class="text-xs text-slate-500 mt-1">
+        {{ claim.payer_name }} &middot; {{ 'Pre-Authorization' if claim.claim_use == 'preauthorization' else ('Discharge Claim' if claim.claim_use == 'claim' else claim.claim_use|title) }} &middot; {{ claim.admission_type|title }} Admission
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2.5 self-start md:self-center tnum">
+      {% if sla.badge_color == 'red' %}
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-red-50 border border-red-200 text-xs font-medium text-[#DC2626]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#DC2626] cg-pulse-dot"></span>
+        <span>{{ sla.window_label }}: <span x-text="formatSla()">{{ sla.remaining_minutes }}m 00s</span></span>
+      </div>
+      {% elif sla.badge_color == 'amber' %}
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-xs font-medium text-[#D97706]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#D97706] cg-pulse-dot"></span>
+        <span>{{ sla.window_label }}: <span x-text="formatSla()">{{ sla.remaining_minutes }}m 00s</span></span>
+      </div>
+      {% else %}
+      <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-xs font-medium text-[#059669]">
+        <span class="w-1.5 h-1.5 rounded-full bg-[#059669]"></span>
+        <span>{{ sla.window_label }}: <span x-text="formatSla()">{{ sla.remaining_minutes }}m 00s</span></span>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Visual 3-Step Progress Stepper with Animated Connector Fill -->
+  <nav aria-label="Claim audit progress" class="bg-white rounded-xl border border-slate-200 px-5 py-4 shadow-xs">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 items-center text-xs">
+      <div class="flex items-center gap-3">
+        <span class="w-6 h-6 rounded-full flex items-center justify-center font-semibold shrink-0 transition-colors {{ 'bg-[#059669] text-white' if documents|length > 0 else 'btn-role' }}">
+          {% if documents|length > 0 %}&#10003;{% else %}1{% endif %}
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold text-slate-900 truncate">1. Documents</div>
+          <div class="text-[11px] text-slate-500 truncate tnum">{{ documents|length }} pre-checked</div>
+        </div>
+        <div class="hidden sm:block h-1 w-10 rounded-full bg-slate-100 overflow-hidden shrink-0">
+          <div class="h-full transition-all duration-500 {{ 'w-full bg-[#059669]' if documents|length > 0 else 'w-0' }}"></div>
+        </div>
+      </div>
+
+      {% set step2_done = latest_run and claim.blocking_query_count == 0 %}
+      <div class="flex items-center gap-3">
+        <span class="w-6 h-6 rounded-full flex items-center justify-center font-semibold shrink-0 transition-colors {{ 'bg-[#059669] text-white' if step2_done else ('btn-role' if current_step == 2 else 'bg-slate-100 text-slate-500') }}">
+          {% if step2_done %}&#10003;{% else %}2{% endif %}
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="font-semibold {{ 'text-slate-900' if current_step >= 2 else 'text-slate-400' }} truncate">2. Audit Findings</div>
+          <div class="text-[11px] text-slate-500 truncate tnum">
+            {% if not latest_run %}Ready to run{% elif claim.blocking_query_count > 0 %}{{ claim.blocking_query_count }} blocking issues{% else %}All rules cleared{% endif %}
+          </div>
+        </div>
+        <div class="hidden sm:block h-1 w-10 rounded-full bg-slate-100 overflow-hidden shrink-0">
+          <div class="h-full transition-all duration-500 {{ 'w-full bg-[#059669]' if step2_done else ('w-1/2 role-bar' if current_step == 2 else 'w-0') }}"></div>
+        </div>
+      </div>
+
+      {% set step3_done = claim.status == 'Exported (Sandbox)' %}
+      <div class="flex items-center gap-3">
+        <span class="w-6 h-6 rounded-full flex items-center justify-center font-semibold shrink-0 transition-colors {{ 'bg-[#059669] text-white' if step3_done else ('btn-role' if current_step == 3 else 'bg-slate-100 text-slate-500') }}">
+          {% if step3_done %}&#10003;{% else %}3{% endif %}
+        </span>
+        <div class="min-w-0">
+          <div class="font-semibold {{ 'text-slate-900' if current_step == 3 else 'text-slate-400' }} truncate">3. Sign &amp; Export</div>
+          <div class="text-[11px] text-slate-500 truncate">
+            {% if step3_done %}Exported (Sandbox){% elif current_step == 3 %}Ready for export{% else %}Awaiting clearance{% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Hero Verdict & Next-Step Card -->
+  <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+
+      <!-- Left: Animated SVG Circular Readiness Score Ring + Plain-English Verdict -->
+      <div class="flex items-center gap-5 flex-1 min-w-0">
+        {% if latest_run %}
+        {% set sc = claim.readiness_score|int %}
+        {% set ring_stroke = '#059669' if sc >= 85 else ('#D97706' if sc >= 60 else '#DC2626') %}
+        <div class="relative w-[88px] h-[88px] shrink-0 flex items-center justify-center">
+          <svg class="w-[88px] h-[88px]" viewBox="0 0 88 88" aria-label="Readiness score ring">
+            <circle cx="44" cy="44" r="36" stroke="#E2E8F0" stroke-width="6" fill="none" />
+            <circle cx="44" cy="44" r="36" stroke="{{ ring_stroke }}" stroke-width="6" fill="none"
+                    stroke-linecap="round" transform="rotate(-90 44 44)"
+                    :stroke-dasharray="ringCircumference"
+                    :stroke-dashoffset="ringOffset"
+                    class="cg-ring-progress" />
+          </svg>
+          <div class="absolute inset-0 flex flex-col items-center justify-center tnum">
+            <span class="text-xl font-semibold leading-none {{ 'text-[#059669]' if sc >= 85 else ('text-[#D97706]' if sc >= 60 else 'text-[#DC2626]') }}"
+                  x-text="displayScore">{{ sc }}</span>
+            <span class="text-[10px] text-slate-400 mt-0.5">/ 100</span>
+          </div>
+        </div>
+        <div class="min-w-0 space-y-1">
+          <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Pre-Submission Verdict</div>
+          <p class="text-base font-semibold text-slate-900 leading-snug">
+            {% if claim.status == 'Exported (Sandbox)' %}
+              Exported to sandbox — clean ABDM FHIR R4 ClaimBundle verified.
+            {% elif claim.blocking_query_count > 0 %}
+              {{ claim.blocking_query_count }} blocking issue{{ 's' if claim.blocking_query_count != 1 else '' }} found before submission.
+            {% elif warning_verdicts|length > 0 %}
+              No blocking queries — {{ warning_verdicts|length }} advisory/deduction check{{ 's' if warning_verdicts|length != 1 else '' }} to review before export.
+            {% else %}
+              Clean claim — ready to export.
+            {% endif %}
+          </p>
+          <p class="text-xs text-slate-500">
+            {{ passed_verdicts|length }} passed &middot; {{ blocking_verdicts|length }} blocking &middot; {{ warning_verdicts|length }} warnings
+          </p>
+        </div>
+        {% else %}
+        <div class="space-y-1.5">
+          <div class="text-xl font-semibold tracking-tight text-slate-900">Ready to Audit</div>
+          <p class="text-sm text-slate-600">
+            {{ documents|length }} uploaded document{{ 's' if documents|length != 1 else '' }} passed pre-check. Run the AI audit to verify clinical proof, bill arithmetic, and FHIR R4 compliance.
+          </p>
+        </div>
+        {% endif %}
+      </div>
+
+      <!-- Middle: 3 Clean Tabular Metrics -->
+      <div class="grid grid-cols-3 gap-4 sm:gap-6 border-y lg:border-y-0 lg:border-x border-slate-100 py-4 lg:py-0 lg:px-6 shrink-0 tnum">
+        <div>
+          <div class="text-[11px] font-medium text-slate-500">Amount at Risk</div>
+          <div class="text-base font-semibold mt-0.5 {{ 'text-[#DC2626]' if claim.deduction_risk_inr != '0.00' else 'text-slate-900' }}">
+            &#8377;{{ claim.deduction_risk_inr }}
+          </div>
+        </div>
+        <div>
+          <div class="text-[11px] font-medium text-slate-500">FHIR Check</div>
+          {% if latest_run %}
+          <div class="text-base font-semibold mt-0.5 {{ 'text-[#059669]' if latest_run.validator_report.layer1_passed else 'text-[#DC2626]' }}">
+            {{ 'Valid' if latest_run.validator_report.layer1_passed else 'Invalid' }}
+          </div>
+          {% else %}
+          <div class="text-base font-semibold mt-0.5 text-slate-400">Pending</div>
+          {% endif %}
+        </div>
+        <div>
+          <div class="text-[11px] font-medium text-slate-500">SLA Remaining</div>
+          <div class="text-base font-semibold mt-0.5 {{ 'text-[#DC2626]' if sla.badge_color == 'red' else ('text-[#D97706]' if sla.badge_color == 'amber' else 'text-[#059669]') }}"
+               x-text="formatSla()">
+            {{ sla.remaining_minutes }}m 00s
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: Single Primary Role-Tinted CTA + Secondary Inspect AI Trace & FHIR -->
+      <div class="flex flex-wrap items-center gap-2.5 shrink-0 cg-no-print">
+        {% if not latest_run %}
+          <button type="button" @click="runAudit(true)" :disabled="auditing"
+                  class="btn-role px-4 py-2.5 rounded-lg text-sm font-medium shadow-xs disabled:opacity-60">
+            Run Claim Audit
+          </button>
+        {% elif claim.blocking_query_count > 0 %}
+          {% if user.role == 'duty_doctor' %}
+            <a href="#addendum-section"
+               class="btn-role px-4 py-2.5 rounded-lg text-sm font-medium shadow-xs">
+              Review &amp; Sign Addendum
+            </a>
+          {% else %}
+            <form method="post" action="/auth/switch-role" class="inline">
+              <input type="hidden" name="role" value="duty_doctor" />
+              <input type="hidden" name="next_url" value="/claims/{{ claim.claim_id }}#addendum-section" />
+              <button type="submit"
+                      onclick="sessionStorage.setItem('cg_pending_toast', 'Switched to Duty Doctor view'); document.documentElement.dataset.role='duty_doctor';"
+                      class="btn-role px-4 py-2.5 rounded-lg text-sm font-medium shadow-xs">
+                Review &amp; Sign Addendum
+              </button>
+            </form>
+          {% endif %}
+        {% else %}
+          <button type="button" @click="exportModalOpen = true"
+                  {% if not latest_run.validator_report.layer1_passed %}disabled{% endif %}
+                  class="px-4 py-2.5 rounded-lg bg-[#059669] hover:bg-emerald-700 active:scale-[0.985] text-white text-sm font-medium shadow-xs transition disabled:opacity-50">
+            Export Claim Bundle
+          </button>
+        {% endif %}
+
+        {% if latest_run %}
+        <button type="button" @click="openTrace('extraction')"
+                class="px-3.5 py-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 active:scale-[0.985] text-slate-700 text-sm font-medium transition">
+          Inspect AI Trace &amp; FHIR
+        </button>
+        <button type="button" @click="runAudit(true)" :disabled="auditing"
+                class="px-2 py-2 text-xs font-medium text-slate-500 hover:text-slate-900 transition disabled:opacity-50">
+          Re-run
+        </button>
+        {% endif %}
+      </div>
+
+    </div>
+  </section>
+
+  <!-- Inline Error Banner -->
+  <div x-show="errorMsg" x-cloak x-transition
+       class="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-[#DC2626]" x-text="errorMsg"></div>
+
+  <!-- F13 Prompt-Injection Security Alert Banner (Crisp Red Glow Entrance) -->
+  {% if latest_run and latest_run.security_alerts %}
+  <div class="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2 cg-sec-glow">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5">
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#DC2626] text-white">SECURITY_ALERT</span>
+        <span class="text-sm font-semibold text-[#DC2626]">
+          Blocked hidden override instruction inside uploaded document &mdash; claim audited strictly against actual bill totals.
+        </span>
+      </div>
+      <button type="button" @click="openTrace('log')" class="text-xs font-medium text-[#DC2626] hover:underline cg-no-print">
+        View Decision Log &rarr;
+      </button>
+    </div>
+    <div class="flex flex-wrap gap-2 text-[11px] mono text-red-900/80">
+      {% for sa in latest_run.security_alerts %}
+      <span class="px-2 py-0.5 rounded bg-white/80 border border-red-200">
+        {{ sa.doc_id }} &middot; {{ sa.pattern_matched }} &middot; {{ sa.action_taken }}
+      </span>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- F10 Before -> After Animated Celebration Diff Card -->
+  {% if latest_run and latest_run.diff_summary %}
+  <div class="bg-emerald-50/75 border border-emerald-200 rounded-xl p-4 shadow-xs cg-enter">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5 text-sm font-semibold text-[#059669] tnum">
+        <span class="w-5 h-5 rounded-full bg-[#059669] text-white text-xs flex items-center justify-center shrink-0">&#10003;</span>
+        <span>Addendum Signed &amp; Re-Audited</span>
+        <span class="text-slate-400 font-normal">&middot;</span>
+        <span class="text-slate-900">
+          Readiness: {{ latest_run.diff_summary.before_score }} &rarr; <span class="text-[#059669]" x-text="diffScore">{{ latest_run.diff_summary.after_score }}</span>
+          &middot; Blocking Issues: {{ latest_run.diff_summary.before_blocking_queries }} &rarr; {{ latest_run.diff_summary.after_blocking_queries }}
+          &middot; Amount at Risk: &#8377;{{ latest_run.diff_summary.before_deduction_risk_inr }} &rarr; &#8377;{{ latest_run.diff_summary.after_deduction_risk_inr }}
+        </span>
+      </div>
+      {% if latest_run.diff_summary.resolved_rules %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for r in latest_run.diff_summary.resolved_rules %}
+        <span class="mono text-[11px] px-2 py-0.5 rounded bg-white border border-emerald-200 text-[#059669]">{{ r }} cleared</span>
+        {% endfor %}
+      </div>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Calm 2:1 Layout -->
+  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+    <!-- LEFT 2 COLUMNS: Role-Adaptive Workbench -->
+    <div class="lg:col-span-2 space-y-6">
+
+      {% if latest_run %}
+
+        {% if user.role == 'duty_doctor' %}
+        <!-- DUTY DOCTOR VIEW (Teal-Accented #0E7490) -->
+        <section id="addendum-section" class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5 cg-enter">
+          <div class="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-base font-semibold text-slate-900">Clinical Addendum Checklist</h2>
+              <p class="text-xs text-slate-500 mt-1">Confirm only real findings from the patient record to sign a timestamped (<code class="mono">+05:30</code>) FHIR addendum.</p>
+            </div>
+            <span class="role-soft-badge px-2.5 py-0.5 rounded-full text-xs font-medium border">Duty Doctor Sign-Off</span>
+          </div>
+
+          {% if actionable_verdicts %}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 border border-slate-200">
+            <div>
+              <label for="dd-prac-name" class="block text-xs font-medium text-slate-700 mb-1">Signing Doctor Name</label>
+              <input id="dd-prac-name" type="text" value="Dr. Kavita Deshmukh (Synthetic Duty Doctor)"
+                     class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900" />
+            </div>
+            <div>
+              <label for="dd-prac-id" class="block text-xs font-medium text-slate-700 mb-1">Registration / NMC ID</label>
+              <input id="dd-prac-id" type="text" value="NMC-SYN-88412"
+                     class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 mono" />
+            </div>
+          </div>
+
+          <div class="space-y-4">
+            {% for v in actionable_verdicts %}
+            <div data-rule-card="{{ v.rule_id }}" class="p-4 rounded-xl border border-red-200 bg-red-50/25 space-y-3">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-sm font-semibold text-slate-900">{{ v.title }}</span>
+                    <button type="button" @click="window.cgCopy('{{ v.rule_id }}', '{{ v.rule_id }}')"
+                            title="Copy Rule ID"
+                            class="mono text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500 hover:text-[var(--accent)] transition">
+                      {{ v.rule_id }}
+                    </button>
+                  </div>
+                  <p class="text-xs text-[#DC2626] mt-1 font-medium">Missing proof: {{ v.missing_proof }}</p>
+                </div>
+                <select class="js-decision cg-input rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800">
+                  <option value="confirm">Confirm Real Finding</option>
+                  <option value="reject">Cannot Confirm / Reject</option>
+                </select>
+              </div>
+
+              <p class="text-xs text-slate-600">{{ v.remediation_prompt }}</p>
+
+              {% if v.rule_id == 'SYN-ICU-01' %}
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input type="text" class="js-spo2 cg-input rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                       placeholder="Measured SpO2 % (e.g., 87% on room air)" />
+                <input type="text" class="js-sofa cg-input rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                       placeholder="SOFA / GCS / Support (e.g., SOFA 7; O2 6L/min)" />
+              </div>
+              {% elif v.rule_id == 'SYN-ABX-01' %}
+              <input type="text" class="js-abx cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                     placeholder="Culture report or empiric sepsis rationale (e.g., Empiric urosepsis carbapenem protocol)" />
+              {% elif v.rule_id == 'SYN-TIME-01' %}
+              <input type="text" class="js-timing cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                     placeholder="Clinical conversion / emergency notice justification" />
+              {% endif %}
+
+              <input type="text" class="js-note cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900"
+                     placeholder="Optional bedside clinical note" />
+            </div>
+            {% endfor %}
+          </div>
+
+          <div class="pt-2 flex flex-wrap items-center justify-between gap-3">
+            <span class="text-xs text-slate-500">Zero AI fabrication — only clinician-confirmed values are appended.</span>
+            <button type="button" @click="submitAddendum()" :disabled="signing"
+                    class="px-5 py-2.5 rounded-lg bg-[#059669] hover:bg-emerald-700 active:scale-[0.985] text-white text-sm font-medium shadow-xs transition disabled:opacity-60">
+              <span x-show="!signing">Approve &amp; Sign Addendum &rarr; Re-Audit</span>
+              <span x-show="signing" x-cloak>Signing &amp; Re-Auditing&hellip;</span>
+            </button>
+          </div>
+          {% else %}
+          <div class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs font-medium text-[#059669]">
+            All clinician-actionable evidence items have been verified and signed.
+          </div>
+          {% endif %}
+        </section>
+
+        <!-- Duty Doctor Collapsible Policy Summary -->
+        <div x-data="{ summaryOpen: false }" class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs">
+          <button type="button" @click="summaryOpen = !summaryOpen"
+                  class="w-full flex items-center justify-between text-sm font-medium text-slate-700 hover:text-slate-900">
+            <span>Full Insurer Policy Summary ({{ latest_run.tpa_verdicts.verdicts|length }} checks)</span>
+            <svg class="w-4 h-4 text-slate-400 transition-transform duration-200" :class="summaryOpen ? 'rotate-180' : ''"
+                 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+          <div x-show="summaryOpen" x-cloak x-transition:enter="transition ease-out duration-200"
+               x-transition:enter-start="opacity-0 -translate-y-1" x-transition:enter-end="opacity-100 translate-y-0"
+               class="mt-4 space-y-2.5">
+            {% for v in latest_run.tpa_verdicts.verdicts %}
+            <div class="p-3 rounded-lg border border-slate-200 bg-slate-50/60 flex items-start justify-between gap-3 text-xs">
+              <div>
+                <div class="font-semibold text-slate-900">{{ v.title }} <span class="mono text-[11px] text-slate-500 ml-1">{{ v.rule_id }}</span></div>
+                <p class="text-slate-600 mt-0.5">{{ v.finding }}</p>
+              </div>
+              <span class="px-2 py-0.5 rounded-full font-medium shrink-0 {{ 'bg-emerald-50 text-[#059669]' if v.verdict == 'PASS' else ('bg-red-50 text-[#DC2626]' if v.severity == 'BLOCKING_QUERY' else 'bg-amber-50 text-[#D97706]') }}">
+                {{ v.verdict }}
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        {% elif user.role == 'admin_auditor' %}
+        <!-- ADMIN VIEW (Graphite-Accented #334155) -->
+        {% set pct = ((telemetry.month_usd|float / telemetry.cap_usd|float) * 100) if telemetry.cap_usd|float > 0 else 0 %}
+        <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5 cg-enter">
+          <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-base font-semibold text-slate-900">Token &amp; Cost Telemetry</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Live spend vs. $5.00/month guardrail and Cached Demo Replay control.</p>
+            </div>
+            <button type="button" @click="toggleReplay({{ 'false' if cached_replay else 'true' }})"
+                    class="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition active:scale-[0.985] {{ 'bg-amber-50 text-[#D97706] border border-amber-200 hover:bg-amber-100' if cached_replay else 'btn-role' }}">
+              {{ 'Cached Replay ON ($0)' if cached_replay else 'Live Gemini ON' }}
+            </button>
+          </div>
+
+          <div class="space-y-2 tnum">
+            <div class="flex justify-between text-xs">
+              <span class="text-slate-500">Monthly Project Spend</span>
+              <span class="mono font-semibold text-slate-900">${{ "%.4f"|format(telemetry.month_usd|float) }} / ${{ telemetry.cap_usd }}</span>
+            </div>
+            <div class="h-2 w-full rounded-full bg-slate-100 overflow-hidden">
+              <div class="h-full rounded-full transition-all duration-700 {{ 'bg-[#DC2626]' if pct >= 90 else 'bg-[#059669]' }}" style="width: {{ [pct, 100]|min|round(1) }}%"></div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tnum">
+            <div class="p-3 rounded-lg bg-slate-50 border border-slate-100">
+              <div class="text-slate-500">Model</div>
+              <div class="mono font-semibold text-slate-900 mt-0.5 truncate">{{ latest_run.telemetry.model_primary }}</div>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-50 border border-slate-100">
+              <div class="text-slate-500">Input / Output</div>
+              <div class="mono font-semibold text-slate-900 mt-0.5">{{ latest_run.telemetry.input_tokens }} / {{ latest_run.telemetry.output_tokens }}</div>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-50 border border-slate-100">
+              <div class="text-slate-500">Thinking Tokens</div>
+              <div class="mono font-semibold text-slate-900 mt-0.5">{{ latest_run.telemetry.thinking_tokens }}</div>
+            </div>
+            <div class="p-3 rounded-lg bg-slate-50 border border-slate-100">
+              <div class="text-slate-500">This Audit Cost</div>
+              <div class="mono font-semibold text-slate-900 mt-0.5">${{ latest_run.telemetry.estimated_usd }}</div>
+            </div>
+          </div>
+        </section>
+
+        <section class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden cg-enter">
+          <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-base font-semibold text-slate-900">Append-Only Claim Audit Log</h2>
+            <span class="text-xs text-slate-400">PII-redacted</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-xs divide-y divide-slate-100">
+              <thead class="bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th class="px-5 py-3 text-left">IST Time</th>
+                  <th class="px-5 py-3 text-left">Event</th>
+                  <th class="px-5 py-3 text-left">Actor</th>
+                  <th class="px-5 py-3 text-left">Summary</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                {% for log in claim_logs %}
+                <tr class="hover:bg-slate-50/60 transition-colors">
+                  <td class="px-5 py-3 mono tnum text-slate-500 whitespace-nowrap">{{ log.timestamp_ist }}</td>
+                  <td class="px-5 py-3 whitespace-nowrap">
+                    <span class="px-2 py-0.5 rounded-full text-[11px] font-medium {{ 'bg-red-50 text-[#DC2626] border border-red-200' if log.event_type == 'SECURITY_ALERT' else 'bg-slate-100 text-slate-600' }}">
+                      {{ log.event_type }}
+                    </span>
+                  </td>
+                  <td class="px-5 py-3 text-slate-600 whitespace-nowrap">{{ log.actor_role }}</td>
+                  <td class="px-5 py-3 text-slate-700">{{ log.redacted_summary }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {% else %}
+        <!-- BILLING DESK VIEW (Royal Indigo #4338CA): Grouped Plain-English Findings -->
+        <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5 cg-enter">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
+            <div>
+              <h2 class="text-base font-semibold text-slate-900">Audit Findings</h2>
+              <p class="text-xs text-slate-500 mt-0.5">Prioritized clinical and billing checks ahead of insurer submission.</p>
+            </div>
+            <span class="mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">
+              FHIR R4 {{ 'PASS' if latest_run.validator_report.layer1_passed else 'FAIL' }}
+            </span>
+          </div>
+
+          <!-- Must Fix (Blocking) -->
+          {% if blocking_verdicts %}
+          <div class="space-y-3">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#DC2626]">Must Fix (Blocking &middot; {{ blocking_verdicts|length }})</h3>
+            {% for v in blocking_verdicts %}
+            <div class="p-4 rounded-xl border border-red-200 bg-red-50/30 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold text-slate-900">{{ v.title }}</span>
+                  <button type="button" @click="window.cgCopy('{{ v.rule_id }}', '{{ v.rule_id }}')"
+                          title="Copy Rule ID"
+                          class="mono text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500 hover:text-[var(--accent)] transition">
+                    {{ v.rule_id }}
+                  </button>
+                </div>
+                {% if v.estimated_deduction_inr != '0.00' %}
+                <span class="tnum px-2 py-0.5 rounded-full text-xs font-semibold bg-red-100 text-[#DC2626]">
+                  &#8377;{{ v.estimated_deduction_inr }} at risk
+                </span>
+                {% endif %}
+              </div>
+              <p class="text-xs text-slate-700"><span class="font-medium text-slate-900">Why it matters:</span> {{ v.finding }}</p>
+              <p class="text-xs text-slate-600"><span class="font-medium text-slate-800">How to fix:</span> {{ v.remediation_prompt or v.missing_proof or v.clause_citation }}</p>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <!-- Warnings & Deductions -->
+          {% if warning_verdicts %}
+          <div class="space-y-3">
+            <h3 class="text-xs font-semibold uppercase tracking-wider text-[#D97706]">Warnings &amp; Deductions ({{ warning_verdicts|length }})</h3>
+            {% for v in warning_verdicts %}
+            <div class="p-4 rounded-xl border border-amber-200 bg-amber-50/30 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                  <span class="text-sm font-semibold text-slate-900">{{ v.title }}</span>
+                  <button type="button" @click="window.cgCopy('{{ v.rule_id }}', '{{ v.rule_id }}')"
+                          title="Copy Rule ID"
+                          class="mono text-[11px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-500 hover:text-[var(--accent)] transition">
+                    {{ v.rule_id }}
+                  </button>
+                </div>
+                {% if v.estimated_deduction_inr != '0.00' %}
+                <span class="tnum px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-[#D97706]">
+                  &#8377;{{ v.estimated_deduction_inr }} deduction risk
+                </span>
+                {% endif %}
+              </div>
+              <p class="text-xs text-slate-700"><span class="font-medium text-slate-900">Why it matters:</span> {{ v.finding }}</p>
+              <p class="text-xs text-slate-600"><span class="font-medium text-slate-800">How to fix:</span> {{ v.remediation_prompt or v.missing_proof or v.clause_citation }}</p>
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          {% if not blocking_verdicts and not warning_verdicts %}
+          <div class="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-sm font-medium text-[#059669]">
+            All insurer policy and billing checks passed with zero blocking queries.
+          </div>
+          {% endif %}
+
+          <!-- Smooth Alpine Passed Checks Accordion -->
+          {% if passed_verdicts %}
+          <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5">
+            <button type="button" @click="passedOpen = !passedOpen"
+                    class="w-full flex items-center justify-between text-xs font-semibold text-slate-700 hover:text-slate-900">
+              <span>Passed Checks ({{ passed_verdicts|length }})</span>
+              <svg class="w-4 h-4 text-slate-400 transition-transform duration-200" :class="passedOpen ? 'rotate-180' : ''"
+                   viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            <div x-show="passedOpen" x-cloak
+                 x-transition:enter="transition ease-out duration-200"
+                 x-transition:enter-start="opacity-0 -translate-y-1"
+                 x-transition:enter-end="opacity-100 translate-y-0"
+                 x-transition:leave="transition ease-in duration-150"
+                 x-transition:leave-start="opacity-100 translate-y-0"
+                 x-transition:leave-end="opacity-0 -translate-y-1"
+                 class="mt-3 space-y-2">
+              {% for v in passed_verdicts %}
+              <div class="p-3 rounded-lg bg-white border border-slate-200/80 flex items-start justify-between gap-3 text-xs">
+                <div>
+                  <div class="font-medium text-slate-900">{{ v.title }} <span class="mono text-[11px] text-slate-400 ml-1">{{ v.rule_id }}</span></div>
+                  <p class="text-slate-500 mt-0.5">{{ v.finding }}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-[#059669] shrink-0">Passed</span>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          {% endif %}
+
+          <!-- Tabular Deterministic Decimal Arithmetic Strip -->
+          {% set arith = latest_run.validator_report.arithmetic %}
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl text-xs tnum {{ 'bg-red-50/60 border border-red-200' if arith.has_arithmetic_mismatch else 'bg-slate-50 border border-slate-200/80' }}">
+            <div>
+              <div class="text-slate-500">Itemized Sum</div>
+              <div class="font-semibold text-slate-900 mt-0.5">&#8377;{{ arith.computed_itemized_sum_inr }}</div>
+            </div>
+            <div>
+              <div class="text-slate-500">Printed Bill Total</div>
+              <div class="font-semibold text-slate-900 mt-0.5">&#8377;{{ arith.stated_bill_grand_total_inr }}</div>
+            </div>
+            <div>
+              <div class="text-slate-500">Discrepancy</div>
+              <div class="font-semibold mt-0.5 {{ 'text-[#DC2626]' if arith.has_arithmetic_mismatch else 'text-[#059669]' }}">&#8377;{{ arith.bill_discrepancy_inr }}</div>
+            </div>
+            <div>
+              <div class="text-slate-500">Non-Payables / Cap</div>
+              <div class="font-semibold text-slate-900 mt-0.5">&#8377;{{ arith.non_payable_total_inr }} / &#8377;{{ arith.room_rent_cap_inr }}</div>
+            </div>
+          </div>
+
+          <!-- F12 & F15 Downloads & Sandbox Export Trigger -->
+          <div class="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3 cg-no-print">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <a href="/api/claims/{{ claim.claim_id }}/export/bundle.json"
+                 class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium transition">
+                FHIR Bundle (.json)
+              </a>
+              <a href="/api/claims/{{ claim.claim_id }}/export/audit-report.html" target="_blank"
+                 class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium transition">
+                Audit Report (.html)
+              </a>
+              <a href="/api/claims/{{ claim.claim_id }}/export/deduction-summary.json"
+                 class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium transition">
+                Deduction Summary (.json)
+              </a>
+            </div>
+            <button type="button" @click="exportModalOpen = true"
+                    {% if not latest_run.validator_report.layer1_passed %}disabled{% endif %}
+                    class="px-4 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 active:scale-[0.985] text-white text-xs font-semibold shadow-xs transition disabled:opacity-50">
+              Export Claim Bundle
+            </button>
+          </div>
+        </section>
+        {% endif %}
+
+      {% else %}
+        <!-- Pre-Audit Empty State -->
+        <section class="bg-white rounded-xl border border-slate-200 p-10 text-center shadow-xs space-y-3 cg-enter">
+          <div class="mx-auto w-11 h-11 rounded-full bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-500">
+            <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path d="M9 12l2 2 4-4" />
+            </svg>
+          </div>
+          <h2 class="text-base font-semibold text-slate-900">Ready for Pre-Submission Audit</h2>
+          <p class="text-sm text-slate-500 max-w-md mx-auto">
+            Run the 3-agent audit to extract clinical values, validate the ABDM NHCX FHIR R4 bundle, and flag missing insurer proof.
+          </p>
+          <div class="pt-2">
+            <button type="button" @click="runAudit(true)" :disabled="auditing"
+                    class="btn-role px-5 py-2.5 rounded-lg text-sm font-medium shadow-xs">
+              Run Claim Audit
+            </button>
+          </div>
+        </section>
+      {% endif %}
+
+    </div>
+
+    <!-- RIGHT SIDEBAR (1 Column): Uploaded Documents & Concise SLA Timeline -->
+    <aside class="lg:col-span-1 space-y-5">
+
+      <!-- Uploaded Documents List -->
+      <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900 tnum">Uploaded Documents ({{ documents|length }})</h2>
+          <button type="button" @click="uploadOpen = !uploadOpen"
+                  class="text-xs font-medium role-text hover:underline cg-no-print">
+            <span x-text="uploadOpen ? 'Close' : '+ Add file'"></span>
+          </button>
+        </div>
+
+        <form x-show="uploadOpen" x-cloak x-transition @submit.prevent="uploadExtraDoc"
+              class="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-2.5 cg-no-print">
+          <select name="slot" class="cg-input w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs bg-white text-slate-800">
+            <option value="lab_report">Lab / Imaging Report</option>
+            <option value="admission_note">Admission Note</option>
+            <option value="vitals_chart">Vitals Chart</option>
+            <option value="discharge_summary">Discharge Summary</option>
+            <option value="itemized_bill">Itemized Bill</option>
+            <option value="policy_card">Policy Card</option>
+          </select>
+          <input type="file" name="file" required accept=".jpg,.jpeg,.png,.webp,.pdf" class="block w-full text-xs text-slate-600" />
+          <button type="submit" class="btn-role w-full py-1.5 rounded-lg text-xs font-medium">
+            Upload &amp; Pre-Check
+          </button>
+        </form>
+
+        <div class="space-y-2">
+          {% for d in documents %}
+          <button type="button"
+                  data-url="/api/claims/{{ claim.claim_id }}/documents/{{ d.doc_id }}/preview"
+                  data-name="{{ d.filename }}"
+                  data-mime="{{ d.mime_type }}"
+                  @click="previewDoc = { url: $el.dataset.url, name: $el.dataset.name, mime: $el.dataset.mime }"
+                  class="w-full text-left p-3 rounded-lg border border-slate-200 bg-slate-50/60 hover:bg-slate-100/80 hover:border-slate-300 transition flex items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="text-xs font-medium text-slate-900 truncate">{{ slot_labels.get(d.slot, d.slot) }}</div>
+              <div class="text-[11px] text-slate-500 truncate mt-0.5 tnum">{{ d.filename }} &middot; {{ (d.size_bytes / 1024)|round(1) }} KB</div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <span class="w-1.5 h-1.5 rounded-full {{ 'bg-[#059669]' if d.single_base64_verified else 'bg-[#DC2626]' }}" title="Pre-check status"></span>
+              <span class="text-[11px] font-medium role-text">Preview</span>
+            </div>
+          </button>
+          {% else %}
+          <div class="py-6 text-center space-y-2 border border-dashed border-slate-200 rounded-xl bg-slate-50/50">
+            <svg class="w-6 h-6 mx-auto text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+            <div class="text-xs font-medium text-slate-700">No documents uploaded yet</div>
+            <button type="button" @click="uploadOpen = true" class="text-xs font-medium role-text hover:underline">+ Upload Document</button>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+
+      <!-- Concise IRDAI SLA Evidence Timeline -->
+      <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-semibold text-slate-900">SLA Timeline</h2>
+          <span class="text-[11px] text-slate-400">{{ sla.circular_ref }}</span>
+        </div>
+
+        <ol class="relative border-l border-slate-200 ml-2 space-y-4 text-xs">
+          <li class="pl-4">
+            <span class="absolute -left-1.5 mt-1 w-2.5 h-2.5 rounded-full bg-slate-900 border-2 border-white"></span>
+            <div class="font-medium text-slate-900">Hospital Intake</div>
+            <div class="mono tnum text-[11px] text-slate-500 mt-0.5">{{ sla.hospital_intake_at }}</div>
+          </li>
+          <li class="pl-4">
+            <span class="absolute -left-1.5 mt-1 w-2.5 h-2.5 rounded-full {{ 'bg-[#059669]' if sla.insurer_received_at != 'Not yet dispatched to Insurer' else 'bg-slate-300' }} border-2 border-white"></span>
+            <div class="font-medium text-slate-900">Insurer Receipt</div>
+            <div class="mono tnum text-[11px] text-slate-500 mt-0.5">{{ sla.insurer_received_at }}</div>
+          </li>
+          <li class="pl-4">
+            <span class="absolute -left-1.5 mt-1 w-2.5 h-2.5 rounded-full {{ 'bg-[#DC2626]' if sla.badge_color == 'red' else ('bg-[#D97706]' if sla.badge_color == 'amber' else 'bg-[#059669]') }} border-2 border-white"></span>
+            <div class="font-medium text-slate-900">{{ sla.window_label }}</div>
+            <div class="text-[11px] mt-0.5 font-medium tnum {{ 'text-[#DC2626]' if sla.badge_color == 'red' else ('text-[#D97706]' if sla.badge_color == 'amber' else 'text-[#059669]') }}">
+              <span x-text="formatSla()">{{ sla.remaining_minutes }}m 00s</span> remaining ({{ sla.badge_label }})
+            </div>
+          </li>
+        </ol>
+      </section>
+
+    </aside>
+  </div>
+
+  <!-- F9 Judge / Technical Trace Slide-Over Drawer (CLOSED BY DEFAULT, Smooth Slide) -->
+  {% if latest_run %}
+  <div x-show="traceOpen" x-cloak class="fixed inset-0 z-50 flex justify-end cg-no-print" role="dialog" aria-modal="true">
+    <div x-show="traceOpen"
+         x-transition:enter="transition ease-out duration-200"
+         x-transition:enter-start="opacity-0"
+         x-transition:enter-end="opacity-100"
+         x-transition:leave="transition ease-in duration-150"
+         x-transition:leave-start="opacity-100"
+         x-transition:leave-end="opacity-0"
+         @click="traceOpen = false"
+         class="fixed inset-0 bg-slate-900/35 backdrop-blur-[2px]"></div>
+
+    <div x-show="traceOpen"
+         x-transition:enter="transition ease-out duration-250 transform"
+         x-transition:enter-start="translate-x-full"
+         x-transition:enter-end="translate-x-0"
+         x-transition:leave="transition ease-in duration-200 transform"
+         x-transition:leave-start="translate-x-0"
+         x-transition:leave-end="translate-x-full"
+         class="relative z-10 w-full max-w-3xl bg-white h-full shadow-2xl border-l border-slate-200 flex flex-col">
+
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4 bg-white">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">AI Reasoning Trace &amp; FHIR R4 Bundle</h2>
+          <div class="text-xs text-slate-500 mt-0.5 mono tnum">
+            {{ latest_run.run_id }} &middot; {{ latest_run.telemetry.total_latency_ms }} ms &middot; ${{ latest_run.telemetry.estimated_usd }}
+          </div>
+        </div>
+        <button type="button" @click="traceOpen = false" title="Close (Esc)"
+                class="w-8 h-8 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition">
+          &times;
+        </button>
+      </div>
+
+      <!-- 3 Role-Accented Inspection Tabs -->
+      <div class="px-6 border-b border-slate-200 bg-slate-50/70 flex gap-6 text-xs font-medium">
+        <button type="button" @click="traceTab = 'extraction'"
+                :class="traceTab === 'extraction' ? 'role-tab-active' : 'text-slate-500 hover:text-slate-800 border-b-2 border-transparent'"
+                class="py-3 transition">
+          Extracted Data
+        </button>
+        <button type="button" @click="traceTab = 'fhir'"
+                :class="traceTab === 'fhir' ? 'role-tab-active' : 'text-slate-500 hover:text-slate-800 border-b-2 border-transparent'"
+                class="py-3 transition">
+          FHIR R4 &amp; Rules
+        </button>
+        <button type="button" @click="traceTab = 'log'"
+                :class="traceTab === 'log' ? 'role-tab-active' : 'text-slate-500 hover:text-slate-800 border-b-2 border-transparent'"
+                class="py-3 transition">
+          AI Decision Log
+        </button>
+      </div>
+
+      <!-- Drawer Body -->
+      <div class="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+
+        <!-- Tab 1: Extracted Data -->
+        <div x-show="traceTab === 'extraction'"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 translate-y-1.5"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             class="space-y-4">
+          {% if latest_run.extraction_json.unreadable_fields %}
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[#D97706] font-medium">
+            Illegible fields marked <code class="mono font-semibold">unreadable</code> (zero clinical fabrication):
+            {{ latest_run.extraction_json.unreadable_fields | join(', ') }}
+          </div>
+          {% endif %}
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-semibold text-slate-900">Typed Extraction JSON &amp; Source Quotes</span>
+            <button type="button" @click="copyJsonFrom('cg-extraction-json', 'Extraction JSON')"
+                    class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 transition">
+              Copy JSON
+            </button>
+          </div>
+          <pre class="rounded-xl overflow-x-auto text-[11px]"><code id="cg-extraction-json" class="js-trace-code language-json">{{ extraction_pretty }}</code></pre>
+        </div>
+
+        <!-- Tab 2: FHIR R4 & Rules -->
+        <div x-show="traceTab === 'fhir'"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 translate-y-1.5"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             class="space-y-4">
+          <div class="space-y-2">
+            <div class="text-xs font-semibold text-slate-900">
+              Layer-1 Deterministic Checks <span class="mono font-normal text-slate-500">({{ latest_run.validator_report.layer2_status }})</span>
+            </div>
+            {% for chk in latest_run.validator_report.checks %}
+            <div class="p-3 rounded-xl border {{ 'bg-emerald-50/50 border-emerald-200' if chk.passed else 'bg-red-50/60 border-red-200' }} flex items-start justify-between gap-3">
+              <div>
+                <div class="font-medium text-slate-900">{{ chk.name }} <span class="mono text-[11px] text-slate-500 ml-1">{{ chk.check_id }}</span></div>
+                <div class="text-slate-600 mt-0.5">{{ chk.details }}</div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold shrink-0 {{ 'bg-emerald-100 text-[#059669]' if chk.passed else 'bg-red-100 text-[#DC2626]' }}">
+                {{ 'PASS' if chk.passed else 'FAIL' }}
+              </span>
+            </div>
+            {% endfor %}
+          </div>
+
+          <div class="space-y-2 pt-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-900">ABDM NHCX FHIR R4 ClaimBundle JSON</span>
+              <button type="button" @click="copyJsonFrom('cg-fhir-json', 'FHIR R4 JSON')"
+                      class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 transition">
+                Copy JSON
+              </button>
+            </div>
+            <pre class="rounded-xl overflow-x-auto text-[11px]"><code id="cg-fhir-json" class="js-trace-code language-json">{{ bundle_pretty }}</code></pre>
+          </div>
+        </div>
+
+        <!-- Tab 3: AI Decision Log -->
+        <div x-show="traceTab === 'log'"
+             x-transition:enter="transition ease-out duration-200"
+             x-transition:enter-start="opacity-0 translate-y-1.5"
+             x-transition:enter-end="opacity-100 translate-y-0"
+             class="space-y-4">
+          {% for st in latest_run.trace_stages %}
+          <div class="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold text-slate-900">{{ loop.index }}. {{ st.stage_name }}</span>
+              <span class="mono tnum text-[11px] px-2 py-0.5 rounded-full font-medium {{ 'bg-emerald-50 text-[#059669] border border-emerald-200' if st.status == 'PASS' else ('bg-amber-50 text-[#D97706] border border-amber-200' if st.status == 'WARN' else 'bg-red-50 text-[#DC2626] border border-red-200') }}">
+                {{ st.status }} &middot; {{ st.latency_ms }} ms
+              </span>
+            </div>
+            <div class="text-slate-600"><strong class="text-slate-800">Inputs:</strong> {{ st.inputs_summary }}</div>
+            <div class="text-slate-700"><strong class="text-slate-800">Output:</strong> {{ st.outputs_summary }}</div>
+            {% if st.tool_calls %}
+            <div class="mono text-[11px] text-slate-500">Tools: {{ st.tool_calls | join(', ') }}</div>
+            {% endif %}
+            {% if st.thought_summary %}
+            <details class="bg-white rounded-lg border border-slate-200 p-2.5">
+              <summary class="cursor-pointer font-medium role-text">Sanitized Gemini Thought Summary</summary>
+              <p class="mt-2 whitespace-pre-wrap text-slate-600 leading-relaxed">{{ st.thought_summary }}</p>
+            </details>
+            {% endif %}
+          </div>
+          {% endfor %}
+
+          {% if previous_run %}
+          <div class="space-y-3 pt-2">
+            <div class="text-xs font-semibold text-slate-900">Before vs. After Adjudication Diff</div>
+            <div>
+              <div class="text-[11px] font-semibold text-[#DC2626] mb-1">Before ({{ previous_run.run_id }})</div>
+              <pre class="rounded-xl overflow-x-auto text-[10px] max-h-48"><code class="js-trace-code language-json">{{ before_pretty }}</code></pre>
+            </div>
+            <div>
+              <div class="text-[11px] font-semibold text-[#059669] mb-1">After ({{ latest_run.run_id }})</div>
+              <pre class="rounded-xl overflow-x-auto text-[10px] max-h-48"><code class="js-trace-code language-json">{{ after_pretty }}</code></pre>
+            </div>
+          </div>
+          {% endif %}
+        </div>
+
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Calm Step-by-Step Audit Progress Overlay with Shimmer (~25s live Gemini pipeline) -->
+  <div x-show="auditing" x-cloak
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       class="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4 cg-no-print">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-5">
+      <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-full border-2 border-slate-200 border-t-[var(--accent)] animate-spin shrink-0"></div>
+        <div>
+          <h3 class="text-sm font-semibold text-slate-900">Auditing Claim Documents</h3>
+          <p class="text-xs text-slate-500">Multimodal extraction, FHIR validation &amp; insurer policy check</p>
+        </div>
+      </div>
+
+      <div class="relative h-1.5 w-full rounded-full bg-slate-100 overflow-hidden cg-shimmer">
+        <div class="h-full role-bar transition-all duration-500 rounded-full"
+             :style="'width: ' + ((auditStep + 1) * 33) + '%'"></div>
+      </div>
+
+      <ol class="space-y-3 text-xs">
+        <li class="flex items-center gap-2.5" :class="auditStep >= 0 ? 'text-slate-900 font-medium' : 'text-slate-400'">
+          <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] transition-colors"
+                :class="auditStep > 0 ? 'bg-[#059669] text-white' : 'btn-role'">
+            <span x-text="auditStep > 0 ? '✓' : '1'"></span>
+          </span>
+          <span>Reading documents&hellip;</span>
+        </li>
+        <li class="flex items-center gap-2.5" :class="auditStep >= 1 ? 'text-slate-900 font-medium' : 'text-slate-400'">
+          <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] transition-colors"
+                :class="auditStep > 1 ? 'bg-[#059669] text-white' : (auditStep === 1 ? 'btn-role' : 'bg-slate-100 text-slate-400')">
+            <span x-text="auditStep > 1 ? '✓' : '2'"></span>
+          </span>
+          <span>Checking medical codes &amp; FHIR&hellip;</span>
+        </li>
+        <li class="flex items-center gap-2.5" :class="auditStep >= 2 ? 'text-slate-900 font-medium' : 'text-slate-400'">
+          <span class="w-5 h-5 rounded-full flex items-center justify-center text-[11px] transition-colors"
+                :class="auditStep === 2 ? 'btn-role' : 'bg-slate-100 text-slate-400'">3</span>
+          <span>Running insurer policy rules&hellip;</span>
+        </li>
+      </ol>
+    </div>
+  </div>
+
+  <!-- Inline Document Preview Modal -->
+  <div x-show="previewDoc" x-cloak
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       x-transition:leave="transition ease-in duration-150"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4 cg-no-print">
+    <div x-show="previewDoc"
+         x-transition:enter="transition ease-out duration-200 transform"
+         x-transition:enter-start="opacity-0 scale-95"
+         x-transition:enter-end="opacity-100 scale-100"
+         @click.outside="previewDoc = null"
+         class="bg-white rounded-2xl border border-slate-200 max-w-4xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div class="min-w-0">
+          <div class="text-sm font-semibold text-slate-900 truncate" x-text="previewDoc?.name"></div>
+          <div class="text-[11px] mono text-slate-400" x-text="previewDoc?.mime"></div>
+        </div>
+        <div class="flex items-center gap-3 shrink-0">
+          <a :href="previewDoc?.url" target="_blank" class="text-xs font-medium role-text hover:underline">Open in new tab &rarr;</a>
+          <button type="button" @click="previewDoc = null" title="Close (Esc)"
+                  class="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900">&times;</button>
+        </div>
+      </div>
+      <div class="p-4 bg-slate-50 flex-1 overflow-auto flex items-center justify-center">
+        <template x-if="previewDoc && previewDoc.mime && previewDoc.mime.startsWith('image/')">
+          <img :src="previewDoc.url" :alt="previewDoc.name" class="max-h-[72vh] rounded-lg border border-slate-200 shadow-xs bg-white" />
+        </template>
+        <template x-if="previewDoc && (!previewDoc.mime || !previewDoc.mime.startsWith('image/'))">
+          <iframe :src="previewDoc.url" class="w-full h-[72vh] rounded-lg border border-slate-200 bg-white"></iframe>
+        </template>
+      </div>
+    </div>
+  </div>
+
+  <!-- F15 Mandatory Human Confirmation Modal for Sandbox NHCX Export -->
+  <div x-show="exportModalOpen" x-cloak
+       x-transition:enter="transition ease-out duration-200"
+       x-transition:enter-start="opacity-0"
+       x-transition:enter-end="opacity-100"
+       x-transition:leave="transition ease-in duration-150"
+       x-transition:leave-start="opacity-100"
+       x-transition:leave-end="opacity-0"
+       class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-4 cg-no-print" role="dialog" aria-modal="true">
+    <div x-show="exportModalOpen"
+         x-transition:enter="transition ease-out duration-200 transform"
+         x-transition:enter-start="opacity-0 scale-95"
+         x-transition:enter-end="opacity-100 scale-100"
+         x-transition:leave="transition ease-in duration-150 transform"
+         x-transition:leave-start="opacity-100 scale-100"
+         x-transition:leave-end="opacity-0 scale-95"
+         @click.outside="exportModalOpen = false"
+         class="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold text-slate-900">Confirm Sandbox Export</h3>
+        <button type="button" @click="exportModalOpen = false" title="Close (Esc)"
+                class="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:text-slate-900">&times;</button>
+      </div>
+
+      <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-900">
+        <strong>Sandbox Simulation Only:</strong> Marks this synthetic ClaimBundle as <span class="mono">Exported (Sandbox)</span>. Nothing is sent to live ABDM/NHCX servers.
+      </div>
+
+      <div class="bg-slate-50 rounded-xl border border-slate-200 p-4 grid grid-cols-2 gap-3 text-xs tnum">
+        <div>
+          <div class="text-slate-500">Claim ID</div>
+          <div class="mono font-semibold text-slate-900 mt-0.5">{{ claim.claim_id }}</div>
+        </div>
+        <div>
+          <div class="text-slate-500">Readiness Score</div>
+          <div class="font-semibold mt-0.5 {{ 'text-[#059669]' if claim.readiness_score >= 85 else 'text-[#DC2626]' }}">{{ claim.readiness_score }} / 100</div>
+        </div>
+        <div>
+          <div class="text-slate-500">Open Warnings / Blockers</div>
+          <div class="font-semibold text-slate-900 mt-0.5">{{ claim.blocking_query_count }} blocking &middot; {{ warning_verdicts|length }} warnings</div>
+        </div>
+        {% if latest_run %}
+        <div>
+          <div class="text-slate-500">Verified Bill Total</div>
+          <div class="font-semibold text-slate-900 mt-0.5">&#8377;{{ latest_run.validator_report.arithmetic.computed_itemized_sum_inr }}</div>
+        </div>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="export-confirm-name" class="block text-xs font-medium text-slate-700 mb-1">Confirmed By ({{ user.title }})</label>
+        <input id="export-confirm-name" type="text" x-model="confirmName"
+               class="cg-input w-full rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-900" />
+      </div>
+
+      <label class="flex items-start gap-2.5 text-xs text-slate-600 cursor-pointer">
+        <input type="checkbox" x-model="confirmChecked" class="mt-0.5 rounded border-slate-300" />
+        <span>I confirm that I have reviewed the FHIR R4 validation status, itemized bill total, and any remaining warnings for this synthetic claim.</span>
+      </label>
+
+      <div class="flex justify-end gap-2.5 pt-2">
+        <button type="button" @click="exportModalOpen = false"
+                class="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50">
+          Cancel
+        </button>
+        <button type="button" @click="confirmExport()" :disabled="!confirmChecked"
+                class="px-4 py-2 rounded-lg bg-[#059669] hover:bg-emerald-700 active:scale-[0.985] text-white text-sm font-medium shadow-xs transition disabled:opacity-50">
+          Confirm Sandbox Export
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+{% block title %}New Claim — ClaimGuard NHCX{% endblock %}
+
+{% block content %}
+<div x-data="{
+  patientAlias: 'Suresh Nair (Synthetic)',
+  payerId: 'SYN-PAYER-STAR-01',
+  claimUse: 'preauthorization',
+  admissionType: 'emergency',
+  insurerReceivedAt: '',
+  claimId: null,
+  dragSlot: null,
+  selectedFiles: {},
+  uploads: [],
+  busy: false,
+  errorMsg: '',
+  setSlotFile(slot, file) {
+    if (!file) { delete this.selectedFiles[slot]; return; }
+    this.selectedFiles[slot] = {
+      name: file.name,
+      kb: (file.size / 1024).toFixed(1),
+      tooBig: file.size > 2 * 1024 * 1024
+    };
+  },
+  onFileSelect(slot, evt) {
+    const f = evt.target.files && evt.target.files[0];
+    this.setSlotFile(slot, f);
+  },
+  onDropFile(slot, evt) {
+    this.dragSlot = null;
+    const f = evt.dataTransfer && evt.dataTransfer.files && evt.dataTransfer.files[0];
+    if (!f) { return; }
+    const input = document.getElementById('file_' + slot);
+    if (input && window.DataTransfer) {
+      const dt = new DataTransfer();
+      dt.items.add(f);
+      input.files = dt.files;
+    }
+    this.setSlotFile(slot, f);
+  },
+  async createClaimAndUpload() {
+    this.busy = true;
+    this.errorMsg = '';
+    this.uploads = [];
+    try {
+      const payload = {
+        patient_alias: this.patientAlias,
+        payer_id: this.payerId,
+        claim_use: this.claimUse,
+        admission_type: this.admissionType,
+        sla_window_minutes: this.claimUse === 'claim' ? 180 : 60
+      };
+      if (this.insurerReceivedAt && this.insurerReceivedAt.trim() !== '') {
+        payload.insurer_received_at = this.insurerReceivedAt.trim();
+      }
+
+      const res = await fetch('/api/claims', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const claim = await res.json();
+      if (!res.ok) {
+        this.errorMsg = claim.detail || 'Could not create claim';
+        window.cgToast(this.errorMsg, 'error');
+        return;
+      }
+      this.claimId = claim.claim_id;
+
+      const slots = ['admission_note', 'vitals_chart', 'lab_report', 'discharge_summary', 'itemized_bill', 'policy_card'];
+      let hasRejection = false;
+      for (const slot of slots) {
+        const input = document.getElementById('file_' + slot);
+        if (input && input.files && input.files.length > 0) {
+          const fd = new FormData();
+          fd.append('slot', slot);
+          fd.append('file', input.files[0]);
+          const upRes = await fetch('/api/claims/' + this.claimId + '/documents', { method: 'POST', body: fd });
+          const upJson = await upRes.json();
+          if (!upRes.ok) { hasRejection = true; }
+          this.uploads.push({ slot, filename: input.files[0].name, ok: upRes.ok, detail: upJson });
+        }
+      }
+
+      if (!hasRejection) {
+        sessionStorage.setItem('cg_pending_toast', 'Claim created & documents verified ✓');
+        window.location.href = '/claims/' + this.claimId;
+      } else {
+        this.errorMsg = 'One or more files failed deterministic pre-check. Review the details below.';
+        window.cgToast('Pre-check blocked an invalid file', 'error');
+      }
+    } catch (e) {
+      this.errorMsg = e.message;
+      window.cgToast(e.message || 'Upload error', 'error');
+    } finally {
+      this.busy = false;
+    }
+  }
+}" class="max-w-4xl mx-auto space-y-6 cg-enter">
+
+  <div>
+    <a href="/" class="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-900 transition">&larr; Back to Claims</a>
+    <h1 class="text-2xl font-semibold tracking-tight text-slate-900 mt-2">New Cashless Claim</h1>
+    <p class="text-sm text-slate-600 mt-1">Enter claim basics and attach clinical records. Files are automatically checked for size, format, and duplicates before AI review.</p>
+  </div>
+
+  <div x-show="errorMsg" x-cloak x-transition
+       class="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-[#DC2626]" x-text="errorMsg"></div>
+
+  <form @submit.prevent="createClaimAndUpload" class="space-y-6">
+
+    <!-- Card 1: Claim Details -->
+    <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3.5">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">1. Claim Details</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Select the synthetic payer policy and IRDAI SLA clock window.</p>
+        </div>
+        <span class="mono text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-500">HFR {{ settings.hospital_hfr_id }}</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div>
+          <label for="patient-alias" class="block text-xs font-medium text-slate-700 mb-1.5">Synthetic Patient Name</label>
+          <input id="patient-alias" type="text" x-model="patientAlias" required
+                 class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900" />
+        </div>
+
+        <div>
+          <label for="payer-id" class="block text-xs font-medium text-slate-700 mb-1.5">Payer Policy Rulebook</label>
+          <select id="payer-id" x-model="payerId"
+                  class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900">
+            {% for rb in payer_rulebooks %}
+            <option value="{{ rb.payer_id }}">{{ rb.payer_name }} ({{ rb.payer_id }})</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label for="claim-use" class="block text-xs font-medium text-slate-700 mb-1.5">Submission Stage</label>
+          <select id="claim-use" x-model="claimUse"
+                  class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900">
+            <option value="preauthorization">Pre-Authorization (1h IRDAI SLA)</option>
+            <option value="claim">Final Discharge Claim (3h IRDAI SLA)</option>
+            <option value="predetermination">Pre-Determination Estimate</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="admission-type" class="block text-xs font-medium text-slate-700 mb-1.5">Admission Type</label>
+          <select id="admission-type" x-model="admissionType"
+                  class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900">
+            <option value="emergency">Emergency (15h post-admission notice)</option>
+            <option value="planned">Planned (48h advance Cashless Everywhere)</option>
+          </select>
+        </div>
+
+        <div class="md:col-span-2">
+          <label for="insurer-ts" class="block text-xs font-medium text-slate-700 mb-1.5">
+            Insurer Receipt Timestamp <span class="text-slate-400 font-normal">(Optional &middot; ISO 8601 +05:30 IST)</span>
+          </label>
+          <input id="insurer-ts" type="text" x-model="insurerReceivedAt" placeholder="Leave blank if not yet dispatched to insurer"
+                 class="cg-input w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 mono" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Card 2: Upload Documents -->
+    <section class="bg-white rounded-xl border border-slate-200 p-6 shadow-xs space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3.5">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">2. Upload Documents</h2>
+          <p class="text-xs text-slate-500 mt-0.5">Drop or choose handwritten bedside sheets, lab PDFs, and hospital bills.</p>
+        </div>
+        <span class="text-xs text-slate-500">Max 2 MB per file &middot; JPG, PNG, WEBP, PDF</span>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {% for slot_id, slot_title, slot_hint in [
+          ('admission_note', 'Admission Note', 'Handwritten or typed admission & doctor case sheet'),
+          ('vitals_chart', 'Vitals Chart', 'Nursing bedside monitoring or ICU vitals sheet'),
+          ('lab_report', 'Lab / Imaging Report', 'Blood culture, CBC, NS1, or radiology scan'),
+          ('discharge_summary', 'Discharge Summary', 'Final clinical course & discharge advice'),
+          ('itemized_bill', 'Itemized Bill', 'Hospital estimate or final itemized invoice'),
+          ('policy_card', 'Policy Card (optional)', 'Synthetic cashless card or policy schedule')
+        ] %}
+        <div @dragover.prevent="dragSlot = '{{ slot_id }}'"
+             @dragleave.prevent="dragSlot = null"
+             @drop.prevent="onDropFile('{{ slot_id }}', $event)"
+             :class="dragSlot === '{{ slot_id }}' ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-slate-300 bg-slate-50/70 hover:border-slate-400'"
+             class="p-4 rounded-xl border border-dashed transition-all duration-200 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <label for="file_{{ slot_id }}" class="block text-sm font-medium text-slate-900">{{ slot_title }}</label>
+              <p class="text-xs text-slate-500 mt-0.5">{{ slot_hint }}</p>
+            </div>
+            <template x-if="selectedFiles['{{ slot_id }}']">
+              <span x-transition
+                    class="tnum shrink-0 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                    :class="selectedFiles['{{ slot_id }}'].tooBig ? 'bg-red-50 text-[#DC2626] border border-red-200' : 'bg-emerald-50 text-[#059669] border border-emerald-200'"
+                    x-text="selectedFiles['{{ slot_id }}'].tooBig ? 'Over 2 MB' : selectedFiles['{{ slot_id }}'].kb + ' KB · Ready'">
+              </span>
+            </template>
+          </div>
+          <input id="file_{{ slot_id }}" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf"
+                 @change="onFileSelect('{{ slot_id }}', $event)"
+                 class="block w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-200 file:text-xs file:font-medium file:bg-white file:text-slate-700 hover:file:bg-slate-100 cursor-pointer" />
+        </div>
+        {% endfor %}
+      </div>
+    </section>
+
+    <div class="flex items-center justify-end gap-3">
+      <a href="/" class="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 transition active:scale-[0.985]">
+        Cancel
+      </a>
+      <button type="submit" :disabled="busy"
+              class="btn-role px-5 py-2.5 rounded-lg text-sm font-medium shadow-xs disabled:opacity-60">
+        <span x-show="!busy">Create Claim &amp; Continue &rarr;</span>
+        <span x-show="busy" x-cloak>Uploading &amp; Checking Files&hellip;</span>
+      </button>
+    </div>
+  </form>
+
+  <!-- Server-Side Deterministic Pre-Check Results -->
+  <template x-if="uploads.length > 0">
+    <div x-transition class="bg-white rounded-xl border border-slate-200 p-5 shadow-xs space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold text-slate-900">Document Pre-Check Results</h3>
+        <template x-if="claimId">
+          <a :href="'/claims/' + claimId" class="text-xs font-medium role-text hover:underline">Open Claim Workbench &rarr;</a>
+        </template>
+      </div>
+      <div class="space-y-2">
+        <template x-for="u in uploads" :key="u.slot">
+          <div class="flex items-center justify-between gap-3 text-xs p-3 rounded-lg border"
+               :class="u.ok ? 'bg-emerald-50/60 border-emerald-200 text-[#059669]' : 'bg-red-50/70 border-red-200 text-[#DC2626]'">
+            <div>
+              <strong x-text="u.filename"></strong>
+              <span class="mono text-[11px] opacity-75 ml-1" x-text="'(' + u.slot + ')'"></span>
+              <div class="mt-0.5" x-text="u.ok ? 'Passed magic-byte, size cap & single-pass base64 check' : (u.detail.precheck?.errors?.join('; ') || 'Rejected')"></div>
+            </div>
+            <span class="px-2 py-0.5 rounded-full font-semibold shrink-0"
+                  :class="u.ok ? 'bg-emerald-100 text-[#059669]' : 'bg-red-100 text-[#DC2626]'"
+                  x-text="u.ok ? 'Passed' : 'Blocked'"></span>
+          </div>
+        </template>
+      </div>
+    </div>
+  </template>
+</div>
+{% endblock %}

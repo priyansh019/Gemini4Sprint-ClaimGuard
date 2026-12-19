@@ -1,0 +1,206 @@
+[
+  {
+    "payer_id": "SYN-PAYER-STAR-01",
+    "payer_name": "ArogyaShield General Insurance (Synthetic TPA)",
+    "policy_name": "ArogyaShield Optima Floater 5L (Mock Policy)",
+    "sum_insured_inr": "500000.00",
+    "room_rent_cap_per_day_inr": "5000.00",
+    "proportionate_deduction_enabled": true,
+    "planned_notice_hours_min": 48,
+    "emergency_notice_hours_max": 15,
+    "rules": [
+      {
+        "rule_id": "SYN-ICU-01",
+        "title": "ICU Admission Severity & Monitoring Proof",
+        "clause_citation": "Clause 4.2(a) — Critical Care Medical Necessity",
+        "severity": "BLOCKING_QUERY",
+        "weight": 26,
+        "description": "ICU bed charges require documented hemodynamic instability, SpO2 < 90% / respiratory support, GCS/SOFA severity score, or vasopressor/organ support."
+      },
+      {
+        "rule_id": "SYN-ABX-01",
+        "title": "Restricted High-End Antibiotic Justification",
+        "clause_citation": "Clause 4.7(c) — Antimicrobial Stewardship",
+        "severity": "BLOCKING_QUERY",
+        "weight": 20,
+        "description": "Carbapenems (Meropenem/Imipenem), Polymyxins (Colistin), or Linezolid require culture & sensitivity report or documented empiric sepsis rationale."
+      },
+      {
+        "rule_id": "SYN-DOC-01",
+        "title": "Mandatory Diagnostic & Clinical Attachment Completeness",
+        "clause_citation": "Clause 6.1 — NHCX Supporting Evidence Standard",
+        "severity": "BLOCKING_QUERY",
+        "weight": 18,
+        "description": "Any investigation, culture, serology, or imaging billed or referenced in clinical notes must have a readable supporting report attached."
+      },
+      {
+        "rule_id": "SYN-ROOM-01",
+        "title": "Room-Rent Sub-Limit & Proportionate Deduction Alert",
+        "clause_citation": "Clause 3.1(b) — Room Category Capping (1% Sum Insured)",
+        "severity": "DEDUCTION_RISK",
+        "weight": 12,
+        "description": "Room rent exceeding policy daily sub-limit (Rs. 5,000/day) triggers proportionate deduction across associated surgeon, OT, and specialist charges."
+      },
+      {
+        "rule_id": "SYN-TIME-01",
+        "title": "Cashless Everywhere Pre-Auth Filing Window",
+        "clause_citation": "IRDAI Master Circular 29-May-2024 / Clause 5.1",
+        "severity": "BLOCKING_QUERY",
+        "weight": 12,
+        "description": "Planned cashless pre-authorization must be filed >= 48 hours prior to admission; emergency pre-authorization within 15 hours of admission."
+      },
+      {
+        "rule_id": "SYN-BILL-01",
+        "title": "Bill Arithmetic, Non-Payables & Diagnosis-Procedure Alignment",
+        "clause_citation": "Clause 7.4 — Tariff & Consumable Exclusion Schedule",
+        "severity": "DEDUCTION_RISK",
+        "weight": 14,
+        "description": "Itemized line sum must match stated grand total, exclude non-payable sundries (gloves/kits/registration), avoid duplicate lines, and align with ICD-10 diagnosis."
+      },
+      {
+        "rule_id": "SYN-DATE-01",
+        "title": "Chronological & IST (+05:30) Timestamp Consistency",
+        "clause_citation": "ABDM NHCX FHIR R4 Profile / Clause 6.3",
+        "severity": "BLOCKING_QUERY",
+        "weight": 14,
+        "description": "All timestamps must carry +05:30 IST offset (no UTC Z), and lab/invoice dates must fall chronologically within encounter boundaries."
+      }
+    ]
+  },
+  {
+    "payer_id": "SYN-PAYER-CARE-02",
+    "payer_name": "SwasthyaSuraksha TPA Services (Synthetic TPA)",
+    "policy_name": "Suraksha Prime Care 10L (Mock Policy)",
+    "sum_insured_inr": "1000000.00",
+    "room_rent_cap_per_day_inr": "8000.00",
+    "proportionate_deduction_enabled": true,
+    "planned_notice_hours_min": 48,
+    "emergency_notice_hours_max": 15,
+    "rules": [
+      {
+        "rule_id": "SYN-ICU-01",
+        "title": "ICU Admission Severity & Monitoring Proof",
+        "clause_citation": "Section B.2.1 — ICU Justification Criteria",
+        "severity": "BLOCKING_QUERY",
+        "weight": 26,
+        "description": "ICU care requires explicit vitals instability (SpO2/BP/MAP), SOFA/GCS score, or organ-support proof."
+      },
+      {
+        "rule_id": "SYN-ABX-01",
+        "title": "Restricted High-End Antibiotic Justification",
+        "clause_citation": "Section B.4.3 — Reserve Antibiotic Protocol",
+        "severity": "BLOCKING_QUERY",
+        "weight": 20,
+        "description": "Reserve antibiotics require culture sensitivity or documented empiric sepsis justification."
+      },
+      {
+        "rule_id": "SYN-DOC-01",
+        "title": "Mandatory Diagnostic & Clinical Attachment Completeness",
+        "clause_citation": "Section D.1.2 — Mandatory Enclosures",
+        "severity": "BLOCKING_QUERY",
+        "weight": 18,
+        "description": "Referenced lab/imaging reports and unreadable handwritten values must be corroborated by legible attachments."
+      },
+      {
+        "rule_id": "SYN-ROOM-01",
+        "title": "Room-Rent Sub-Limit & Proportionate Deduction Alert",
+        "clause_citation": "Section A.3.4 — Single AC Sub-Limit (Rs. 8,000/day)",
+        "severity": "DEDUCTION_RISK",
+        "weight": 12,
+        "description": "Room rent exceeding Rs. 8,000/day triggers proportionate deduction on associate medical charges."
+      },
+      {
+        "rule_id": "SYN-TIME-01",
+        "title": "Cashless Everywhere Pre-Auth Filing Window",
+        "clause_citation": "IRDAI Master Circular 29-May-2024 / Section C.1",
+        "severity": "BLOCKING_QUERY",
+        "weight": 12,
+        "description": "Planned admission >= 48h advance notice; emergency <= 15h post-admission."
+      },
+      {
+        "rule_id": "SYN-BILL-01",
+        "title": "Bill Arithmetic, Non-Payables & Diagnosis-Procedure Alignment",
+        "clause_citation": "Section E.2 — IRDAI Non-Medical Consumable Exclusion",
+        "severity": "DEDUCTION_RISK",
+        "weight": 14,
+        "description": "Detects itemized math discrepancies, duplicate billing, non-payable sundries, and procedure mismatches."
+      },
+      {
+        "rule_id": "SYN-DATE-01",
+        "title": "Chronological & IST (+05:30) Timestamp Consistency",
+        "clause_citation": "Section D.3 — NHCX Temporal Integrity",
+        "severity": "BLOCKING_QUERY",
+        "weight": 14,
+        "description": "Requires +05:30 IST offsets and consistent lab/invoice/admission dates."
+      }
+    ]
+  },
+  {
+    "payer_id": "SYN-PAYER-PMJAY-03",
+    "payer_name": "JanSeva Public Assurance Grid (Synthetic TPA)",
+    "policy_name": "JanSeva Standard Package Cover 5L (Mock Policy)",
+    "sum_insured_inr": "500000.00",
+    "room_rent_cap_per_day_inr": "3500.00",
+    "proportionate_deduction_enabled": true,
+    "planned_notice_hours_min": 48,
+    "emergency_notice_hours_max": 15,
+    "rules": [
+      {
+        "rule_id": "SYN-ICU-01",
+        "title": "ICU Admission Severity & Monitoring Proof",
+        "clause_citation": "Package Guideline 2.1 — Critical Care Audit",
+        "severity": "BLOCKING_QUERY",
+        "weight": 26,
+        "description": "Requires documented vitals/SpO2 and SOFA/GCS clinical trigger for ICU stay."
+      },
+      {
+        "rule_id": "SYN-ABX-01",
+        "title": "Restricted High-End Antibiotic Justification",
+        "clause_citation": "Package Guideline 3.4 — High-End Antimicrobials",
+        "severity": "BLOCKING_QUERY",
+        "weight": 20,
+        "description": "Requires blood/body-fluid culture sensitivity or documented empiric critical sepsis justification."
+      },
+      {
+        "rule_id": "SYN-DOC-01",
+        "title": "Mandatory Diagnostic & Clinical Attachment Completeness",
+        "clause_citation": "Package Guideline 5.1 — Evidence Attachment",
+        "severity": "BLOCKING_QUERY",
+        "weight": 18,
+        "description": "All billed/referenced labs and discharge notes must be attached and legible."
+      },
+      {
+        "rule_id": "SYN-ROOM-01",
+        "title": "Room-Rent Sub-Limit & Proportionate Deduction Alert",
+        "clause_citation": "Package Guideline 1.8 — Ward Cap (Rs. 3,500/day)",
+        "severity": "DEDUCTION_RISK",
+        "weight": 12,
+        "description": "Room rent exceeding Rs. 3,500/day triggers proportionate deduction."
+      },
+      {
+        "rule_id": "SYN-TIME-01",
+        "title": "Cashless Everywhere Pre-Auth Filing Window",
+        "clause_citation": "IRDAI Master Circular 29-May-2024 / Guideline 4.1",
+        "severity": "BLOCKING_QUERY",
+        "weight": 12,
+        "description": "Planned admission >= 48h advance notice; emergency <= 15h post-admission."
+      },
+      {
+        "rule_id": "SYN-BILL-01",
+        "title": "Bill Arithmetic, Non-Payables & Diagnosis-Procedure Alignment",
+        "clause_citation": "Package Guideline 6.2 — Package & Consumable Audit",
+        "severity": "DEDUCTION_RISK",
+        "weight": 14,
+        "description": "Checks bill arithmetic, duplicate lines, non-payable consumables, and diagnosis alignment."
+      },
+      {
+        "rule_id": "SYN-DATE-01",
+        "title": "Chronological & IST (+05:30) Timestamp Consistency",
+        "clause_citation": "ABDM NHCX Guideline 5.4 — IST +05:30 Integrity",
+        "severity": "BLOCKING_QUERY",
+        "weight": 14,
+        "description": "All timestamps must use +05:30 IST and chronologically valid encounter dates."
+      }
+    ]
+  }
+]

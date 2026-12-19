@@ -1,0 +1,24 @@
+{
+  "rule": [
+    {
+      "action": {
+        "type": "AbortIncompleteMultipartUpload"
+      },
+      "condition": {
+        "age": 7
+      }
+    },
+    {
+      "action": {
+        "type": "Delete"
+      },
+      "condition": {
+        "age": 30,
+        "matchesPrefix": [
+          "exports/",
+          "tmp/"
+        ]
+      }
+    }
+  ]
+}

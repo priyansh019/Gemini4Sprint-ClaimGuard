@@ -1,0 +1,29 @@
+{
+  "displayName": "[Cloud Run] ClaimGuard NHCX - High 5xx Error Rate",
+  "documentation": {
+    "content": "## ClaimGuard NHCX — High 5xx Error Rate (>5%)\n\n### Triage Steps\n1. Check readiness endpoint: `GET https://claimguard-nhcx-814813296602.asia-south1.run.app/readyz` to verify Firestore gRPC and GCS bucket health.\n2. Inspect recent Cloud Run error logs:\n   `gcloud logging read 'resource.type=\"cloud_run_revision\" AND resource.labels.service_name=\"claimguard-nhcx\" AND severity>=ERROR' --project=geminisprint26del-4661 --freshness=1h --limit=20`\n3. Check Vertex AI quota/latency on `global` (`gemini-3.8-flash`) and `asia-south1` (`gemini-3.5-flash-lite`), or temporarily toggle `Cached Demo Replay` in Admin view if quota is exhausted.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "enabled": true,
+  "conditions": [
+    {
+      "displayName": "5xx error ratio > 5% on claimguard-nhcx (asia-south1)",
+      "conditionPrometheusQueryLanguage": {
+        "query": "(sum(rate(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\", service_name=\"claimguard-nhcx\", location=\"asia-south1\", response_code_class=\"5xx\"}[5m])) by (service_name, location) / sum(rate(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\", service_name=\"claimguard-nhcx\", location=\"asia-south1\"}[5m])) by (service_name, location) > 0.05) and (sum(rate(run_googleapis_com:request_count{monitored_resource=\"cloud_run_revision\", service_name=\"claimguard-nhcx\", location=\"asia-south1\"}[5m])) by (service_name, location) > 0.01)",
+        "duration": "300s",
+        "evaluationInterval": "60s"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "userLabels": {
+    "app": "claimguard-nhcx",
+    "service": "claimguard-nhcx",
+    "severity": "critical",
+    "tier": "errors",
+    "created-with-google-skill": "cloud-monitoring-alert-configuration"
+  }
+}
